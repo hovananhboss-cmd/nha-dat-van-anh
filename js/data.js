@@ -59,6 +59,38 @@ export function categorize(t) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Sai số vị trí giữa các nguồn có thể tới vài chục mét; không gộp các chi nhánh xa hơn ngưỡng này.
+export const POI_MERGE_DISTANCE_M = 70;
+
+function poiNameKey(name) {
+  return String(name || '').trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' ');
+}
+
+export function mergePois(pois, center) {
+  const out = [], sourceIds = new Set();
+  for (const p of pois || []) {
+    if (!p || !p.cat || !p.name || !p.lngLat) continue;
+    const id = String(p.id || '').trim();
+    if (!id || sourceIds.has(id)) continue;
+    sourceIds.add(id);
+    const key = poiNameKey(p.name);
+    const pDist = Number.isFinite(p.dist) ? p.dist : (center ? haversine(center, p.lngLat) : Infinity);
+    const i = out.findIndex((q) => q.cat === p.cat && poiNameKey(q.name) === key && haversine(q.lngLat, p.lngLat) < POI_MERGE_DISTANCE_M);
+    if (i < 0) {
+      out.push(p);
+      continue;
+    }
+    const q = out[i];
+    const qDist = Number.isFinite(q.dist) ? q.dist : (center ? haversine(center, q.lngLat) : Infinity);
+    if (pDist < qDist) out[i] = p;
+  }
+  return out.sort((a, b) => {
+    const da = Number.isFinite(a.dist) ? a.dist : (center ? haversine(center, a.lngLat) : Infinity);
+    const db = Number.isFinite(b.dist) ? b.dist : (center ? haversine(center, b.lngLat) : Infinity);
+    return da - db;
+  });
+}
+
 function withTimeout(ms) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ms);
@@ -68,11 +100,10 @@ function withTimeout(ms) {
 function addPoi(list, seen, center, cat, name, lngLat, id) {
   name = (name || '').trim();
   cat = fixCategory(cat, name);
-  if (!cat || !name || !lngLat) return;
-  const key = cat + '|' + name.toLowerCase().normalize('NFC');
-  if (seen.has(key)) return;
-  seen.add(key);
-  list.push({ id, name, cat, lngLat, dist: haversine(center, lngLat) });
+  const sourceId = String(id || '').trim();
+  if (!cat || !name || !lngLat || !sourceId || seen.has(sourceId)) return;
+  seen.add(sourceId);
+  list.push({ id: sourceId, name, cat, lngLat, dist: haversine(center, lngLat) });
 }
 
 // ---- Nguồn 1 (chính): Photon – tìm điểm gần nhất theo từng loại, nhanh & ổn định ----
@@ -134,7 +165,11 @@ async function fromPhoton(center, radius) {
         for (const f of feats) {
           const p = f.properties || {};
           const cat = categorize({ [p.osm_key]: p.osm_value });
-          addPoi(pois, seen, center, cat, p.name, f.geometry && f.geometry.coordinates, `photon/${p.osm_type}${p.osm_id}`);
+          const coords = f.geometry && f.geometry.coordinates;
+          const id = p.osm_type && p.osm_id != null
+            ? `photon/${p.osm_type}${p.osm_id}`
+            : `photon/point/${coords ? coords.join(',') : p.name}`;
+          addPoi(pois, seen, center, cat, p.name, coords, id);
         }
       } catch (_) {}
     }
@@ -157,7 +192,10 @@ async function fromNominatimIndustrial(center, radius) {
       if (res.ok) {
         for (const e of await res.json()) {
           if (e.category !== 'landuse' || e.type !== 'industrial') continue; // bỏ trạm xe buýt, nhà máy nước thải… cùng tên
-          addPoi(pois, seen, center, 'industrial', e.name, [+e.lon, +e.lat], `nominatim/${e.osm_type}${e.osm_id}`);
+          const id = e.osm_type && e.osm_id != null
+            ? `nominatim/${e.osm_type}${e.osm_id}`
+            : `nominatim/point/${e.lon},${e.lat}`;
+          addPoi(pois, seen, center, 'industrial', e.name, [+e.lon, +e.lat], id);
         }
       }
     } catch (_) {} finally { t.done(); }
@@ -182,19 +220,9 @@ export async function fetchSurroundings(center, radius = 5000, roadRadius = 1500
   if (tiles.status === 'rejected' && ph.status === 'rejected') {
     throw new Error(`Không lấy được dữ liệu tiện ích (bản đồ: ${tiles.reason && tiles.reason.message}; Photon: ${ph.reason && ph.reason.message}). Kiểm tra mạng rồi thử lại, hoặc thêm tiện ích bằng tay (➕ Thêm tiện ích).`);
   }
-  // Gộp, bỏ trùng theo tên + loại hoặc 2 điểm cùng loại rất gần nhau
-  const pois = [];
-  const seen = new Set();
   const kcn = await kcnP;
   const all = [...(tiles.status === 'fulfilled' ? tiles.value.pois : []), ...(ph.status === 'fulfilled' ? ph.value : []), ...kcn];
-  for (const p of all) {
-    const key = p.cat + '|' + p.name.toLowerCase().normalize('NFC');
-    if (seen.has(key)) continue;
-    if (pois.some((q) => q.cat === p.cat && haversine(q.lngLat, p.lngLat) < 60 && q.name.toLowerCase().includes(p.name.toLowerCase().slice(0, 8)))) continue;
-    seen.add(key);
-    pois.push(p);
-  }
-  pois.sort((a, b) => a.dist - b.dist);
+  const pois = mergePois(all, center);
   const roads = (tiles.status === 'fulfilled' ? tiles.value.roads : []).sort((a, b) => a.dist - b.dist);
   const sources = [tiles.status === 'fulfilled' && 'bản đồ OpenFreeMap', ph.status === 'fulfilled' && 'Photon'].filter(Boolean);
   return { pois, roads, sources, seconds: (performance.now() - t0) / 1000 };
@@ -202,6 +230,25 @@ export async function fetchSurroundings(center, radius = 5000, roadRadius = 1500
 
 const routeCache = new Map();
 let lastRouteAt = 0;
+const routeRuntime = {
+  timeoutMs: 12000,
+  minIntervalMs: 1100,
+  now: () => Date.now(),
+  sleep,
+};
+
+// Chỉ dùng để kiểm thử offline, không ảnh hưởng cấu hình chạy thật.
+export function __setRouteTestConfig(overrides = {}) {
+  const previous = { ...routeRuntime };
+  Object.assign(routeRuntime, overrides);
+  return () => Object.assign(routeRuntime, previous);
+}
+
+export function __resetRouteStateForTests() {
+  routeCache.clear();
+  routeQueue = Promise.resolve();
+  lastRouteAt = 0;
+}
 
 let routeQueue = Promise.resolve();
 // Nhớ cả yêu cầu đang chạy (tính sẵn ngầm + lúc dựng không gọi trùng); xếp hàng để giữ 1 yêu cầu/giây
@@ -211,30 +258,47 @@ export function fetchRoute(a, b) {
     const p = routeQueue.then(() => osrmRoute(a, b, key));
     routeQueue = p.catch(() => {});
     routeCache.set(key, p);
+    p.then((route) => {
+      if (!route || !route.road) routeCache.delete(key);
+    }, () => routeCache.delete(key));
   }
   return routeCache.get(key);
 }
 
+function routeDeadline(ms) {
+  const ctl = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      reject(new Error(`OSRM quá thời gian ${ms} ms`));
+    }, ms);
+  });
+  return { signal: ctl.signal, timeout, done: () => clearTimeout(timer) };
+}
+
 async function osrmRoute(a, b, key) {
-  const wait = 1100 - (Date.now() - lastRouteAt); // tôn trọng giới hạn 1 yêu cầu/giây của máy chủ demo
-  if (wait > 0) await sleep(wait);
-  lastRouteAt = Date.now();
-  let result = null;
+  const wait = routeRuntime.minIntervalMs - (routeRuntime.now() - lastRouteAt); // tôn trọng giới hạn máy chủ demo
+  if (wait > 0) await routeRuntime.sleep(wait);
+  lastRouteAt = routeRuntime.now();
+  const deadline = routeDeadline(routeRuntime.timeoutMs);
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${key}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const j = await res.json();
-      const r = j.routes && j.routes[0];
-      if (r) result = { coords: r.geometry.coordinates, distance: r.distance, duration: r.duration, road: true };
-    }
-  } catch (_) {}
-  if (!result) {
+    const res = await Promise.race([fetch(url, { signal: deadline.signal }), deadline.timeout]);
+    if (!res.ok) throw new Error('OSRM HTTP ' + res.status);
+    const j = await Promise.race([res.json(), deadline.timeout]);
+    const r = j.routes && j.routes[0];
+    if (!r || !r.geometry || !Array.isArray(r.geometry.coordinates)) throw new Error('OSRM không có tuyến đường');
+    return { coords: r.geometry.coordinates, distance: r.distance, duration: r.duration, road: true };
+  } catch (error) {
+    const detail = error && error.message ? error.message : String(error || 'lỗi không xác định');
+    const warning = `Không lấy được đường đi OSRM (${detail}); đang dùng khoảng cách ước tính.`;
     const d = haversine(a, b);
-    result = { coords: [a, b], distance: d * 1.3, duration: null, road: false };
-    routeCache.delete(key); // lỗi mạng: lần dựng sau thử lại
+    console.warn(warning);
+    return { coords: [a, b], distance: d * 1.3, duration: null, road: false, warning, error: detail };
+  } finally {
+    deadline.done();
   }
-  return result;
 }
 
 export async function fetchIsochrones(center, minutes = [5, 10, 15], costing = 'motor_scooter') {

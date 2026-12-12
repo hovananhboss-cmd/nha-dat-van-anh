@@ -106,14 +106,22 @@ export function sliceLine(coords, frac) {
 }
 
 export function pointToLineDist(p, coords) {
-  let best = Infinity;
-  for (const c of coords) best = Math.min(best, haversine(p, c));
-  return best;
+  const nearest = nearestOnLine(p, coords);
+  return nearest ? haversine(p, nearest) : Infinity;
 }
 
 export function nearestOnLine(p, coords) {
   let best = Infinity, bp = coords[0];
-  for (const c of coords) {
+  for (let i = 0; i < coords.length; i++) {
+    const a = coords[Math.max(0, i - 1)], b = coords[i];
+    // Chiếu cục bộ theo vĩ độ giữa đoạn, tránh coi một độ kinh bằng một độ vĩ.
+    const kx = Math.cos(rad((a[1] + b[1]) / 2));
+    const dx = (b[0] - a[0]) * kx, dy = b[1] - a[1];
+    const length2 = dx * dx + dy * dy;
+    const t = length2 ? Math.max(0, Math.min(1,
+      ((p[0] - a[0]) * kx * dx + (p[1] - a[1]) * dy) / length2
+    )) : 0;
+    const c = t === 0 ? a : t === 1 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + dy * t];
     const d = haversine(p, c);
     if (d < best) { best = d; bp = c; }
   }
@@ -132,32 +140,36 @@ export function parseLatLng(text) {
   const first = (pats) => {
     for (const re of pats) {
       const m = t.match(re);
-      if (m && valid(parseFloat(m[1]), parseFloat(m[2]))) return [parseFloat(m[2]), parseFloat(m[1])];
+      if (!m) continue;
+      const lat = Number(m[1].replace(',', '.')), lng = Number(m[2].replace(',', '.'));
+      return valid(lat, lng) ? [lng, lat] : null;
     }
-    return null;
+    return undefined;
   };
   // Toạ độ ghim trước; "@lat,lng" chỉ là tâm khung bản đồ (lệch ghim vài trăm m khi Google mở bảng bên trái) nên để cuối
   const pin = first([
-    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
-    /[?&](?:q|query|ll|center|destination|daddr|sll)=(?:loc:)?\s*(-?\d+\.\d+)\s*,\s*\+?\s*(-?\d+\.\d+)/,
-    /\/(?:place|search)\/(-?\d+\.\d+)\s*,\s*\+?\s*(-?\d+\.\d+)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)(?![\p{L}\p{N}_.+-])/u,
+    /[?&](?:q|query|ll|center|destination|daddr|sll)=(?:loc:)?\s*(-?\d+\.\d+)\s*,\s*\+?\s*(-?\d+\.\d+)(?![\p{L}\p{N}_.+-])/u,
+    /\/(?:place|search)\/(-?\d+\.\d+)\s*,\s*\+?\s*(-?\d+\.\d+)(?![\p{L}\p{N}_.+-])/u,
   ]);
-  if (pin) return pin;
+  if (pin !== undefined) return pin;
   // Dạng độ-phút-giây: 10°46'36.8"N 106°42'03.2"E (trong link dấu cách thành "+")
   const dms = t.match(
-    /(\d+)\s*°\s*(\d+)\s*['′]\s*([\d.]+)\s*["″]?\s*([NS])[\s,+]*(\d+)\s*°\s*(\d+)\s*['′]\s*([\d.]+)\s*["″]?\s*([EW])/i
+    /(?:^|[^\p{L}\p{N}_.+-])(\d+)\s*°\s*(\d+)\s*['′]\s*(\d+(?:\.\d+)?)\s*["″]?\s*([NS])[\s,+]*(\d+)\s*°\s*(\d+)\s*['′]\s*(\d+(?:\.\d+)?)\s*["″]?\s*([EW])(?![\p{L}\p{N}_])/iu
   );
   if (dms) {
     let lat = +dms[1] + dms[2] / 60 + dms[3] / 3600;
     let lng = +dms[5] + dms[6] / 60 + dms[7] / 3600;
     if (/S/i.test(dms[4])) lat = -lat;
     if (/W/i.test(dms[8])) lng = -lng;
-    if (valid(lat, lng)) return [lng, lat];
+    return valid(lat, lng) && +dms[2] < 60 && +dms[3] < 60 && +dms[6] < 60 && +dms[7] < 60 ? [lng, lat] : null;
   }
+  // Chỉ đọc lat trước lng; không cắt bớt chữ số hay tự đảo một cặp ngoài miền hợp lệ.
   return first([
-    /(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*\+?\s*(-?\d{2,3}\.\d{3,})/,
-    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
-  ]);
+    /(?:^|[^\p{L}\p{N}_.+-])([+-]?\d+\.\d{3,})\s*[,;\s]\s*\+?\s*([+-]?\d+\.\d{3,})(?![\p{L}\p{N}_.+-])/u,
+    /(?:^|[^\p{L}\p{N}_.+-])([+-]?\d+,\d{3,})\s*[;\s]\s*([+-]?\d+,\d{3,})(?![\p{L}\p{N}_.+-])/u,
+    /@(-?\d+\.\d+),(-?\d+\.\d+)(?![\p{L}\p{N}_.+-])/u,
+  ]) || null;
 }
 
 export function isShortGoogleLink(text) {

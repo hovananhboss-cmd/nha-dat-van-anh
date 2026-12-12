@@ -63,6 +63,10 @@ function poiCat(props) {
   return SUB[props.subclass] || null;
 }
 
+export function poiSourceId(featureId, x, y, index) {
+  return `tile/${featureId != null ? featureId : `${x}/${y}/${index}`}`;
+}
+
 async function fetchTile(tpl, x, y, signal) {
   const url = tpl.replace('{z}', Z).replace('{x}', x).replace('{y}', y);
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -108,10 +112,10 @@ export async function scanTiles(center, radius, roadRadius, onProgress = () => {
         const p = g.type === 'Point' ? g.coordinates : g.coordinates[0];
         const d = haversine(center, p);
         if (d > radius) continue;
-        const key = cat + '|' + name.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        pois.push({ id: `tile/${cat}/${name}`, name, cat, lngLat: p, dist: d });
+        const id = poiSourceId(f.id, x, y, i);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pois.push({ id, name, cat, lngLat: p, dist: d });
       }
     }
     const tl = tile.layers.transportation_name;

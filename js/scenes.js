@@ -1,9 +1,10 @@
 // Kịch bản chuyển động: mỗi cảnh điều khiển camera bản đồ + lớp đồ hoạ phía trên
 import { bboxOf, haversine, sliceLine, circlePolygon, destPoint, edgeLengths, fmtDist, polygonArea, fmtArea, lineLength } from './geo.js';
 import { CATS as CATS0 } from './data.js';
+import { resolveVideoLook } from './video-looks.js';
 import {
-  ease, clamp, seg, font, rrect, wrap, shadow, noShadow, plotMarker, poiPin, poiCard, pill, hexA, tint,
-  drawCover, FONT, comet, measureCard, cardBox,
+  ease, clamp, seg, font as baseFont, rrect, wrap, shadow, noShadow, plotMarker, poiPin as basePoiPin, poiCard as basePoiCard, pill as basePill, hexA, tint,
+  drawCover, comet, measureCard as baseMeasureCard, cardBox, lookPanel, lookMotif,
 } from './overlay.js';
 
 const ISO_COLORS = { 5: '#22c55e', 10: '#eab308', 15: '#f97316' };
@@ -41,6 +42,12 @@ function arcFor(a, b, W) {
   const view = (78271.517 * Math.cos((a.center[1] * Math.PI) / 180) / Math.pow(2, z)) * W;
   const r = d / view;
   return r > 0.6 ? clamp(Math.log2(r) + 0.8, 0, 3) : 0;
+}
+
+// ease.inOut có đạo hàm tối đa 3; chừa biên dưới ngưỡng 0,3 zoom/6° pitch mỗi khung 30fps.
+function moveDuration(a, b, share = 1, arc = 0) {
+  return Math.max(3 * (Math.abs(b.zoom - a.zoom) + Math.PI * Math.abs(arc)) / 8,
+    3 * Math.abs(b.pitch - a.pitch) / 160) / share;
 }
 
 export function poiSub(poi, speedKmh) {
@@ -81,7 +88,17 @@ export function buildTimeline(S) {
   const chh = map.getContainer().clientHeight;
   const portrait = chh > cw * 1.2;
   const landscape = cw > chh * 1.2;
-  const theme = S.opts.theme;
+  const selectedLook = resolveVideoLook(S.opts.videoLook);
+  const theme = S.opts.theme || selectedLook.theme;
+  const look = { ...selectedLook, theme };
+  const styled = look.id !== 'signature';
+  const font = (ctx, size, weight = 600, role = 'body') => baseFont(ctx, size, weight, look, role);
+  const pill = (ctx, x, y, u, text, bg, fg = '#fff', size = 22, align = 'center') =>
+    basePill(ctx, x, y, u, text, bg, fg, size, align, look);
+  const poiPin = (ctx, x, y, u, cat, scale = 1) => basePoiPin(ctx, x, y, u, cat, scale, look);
+  const poiCard = (ctx, x, y, u, cat, title, sub, alpha = 1, opts = {}) =>
+    basePoiCard(ctx, x, y, u, cat, title, sub, alpha, { ...opts, look });
+  const measureCard = (ctx, u, title, sub, maxW, tag = '') => baseMeasureCard(ctx, u, title, sub, maxW, tag, look);
   const haze = S.haze || '#cfe0f2'; // màu sương chân trời theo mẫu bản đồ
   const CATS = S.opts.mono ? Object.fromEntries(Object.entries(CATS0).map(([k, v]) => [k, { ...v, color: theme }])) : CATS0;
   const pace = S.opts.pace || 1;
@@ -117,12 +134,11 @@ export function buildTimeline(S) {
     return { center: cc, zoom: c.zoom };
   };
 
-  // Camera flycam xoay quanh đúng tâm lô đất: dùng padding để đặt tâm lên vùng trống của khung hình
+  // Camera flycam xoay quanh đúng tâm lô đất, luôn đặt lô đất giữa màn hình
   const plotC = plot ? centroidOf(plot) : center;
   const plotCoords = plot || [center];
   const pc = fit(plotCoords, L.plotPad, plot ? 19 : 17.3);
-  // Flycam: lô đất nằm chính giữa màn hình (chừa chỗ cho thẻ thông tin khi tắt Video sạch)
-  const plotPad = S.opts.clean ? { ...NOPAD } : { top: 0, bottom: chh * (landscape ? 0 : 0.26), left: 0, right: landscape ? cw * 0.45 : 0 };
+  const plotPad = NOPAD;
   const zPlot = plot ? Math.min(pc.zoom - 1.0, 17.9) : 16.7;
   const camPlot = { center: plotC, zoom: zPlot, pitch: 55, bearing: 0, pad: plotPad };
   const camStart = { center: plotC, zoom: Math.max(10, zPlot - 5.5), pitch: 0, bearing: 0, pad: plotPad };
@@ -145,19 +161,25 @@ export function buildTimeline(S) {
       return lerpCam(ch.cam(1), this.to, ease.inOut((p - a1) / (1 - a1)));
     };
   }
+  function chaseDuration(sc, ch, a0, a1) {
+    const first = ch.cam(0), last = ch.cam(1);
+    return Math.max(moveDuration(sc.from, first, a0, arcFor(sc.from, first, cw) * 0.4),
+      moveDuration(last, sc.to, 1 - a1));
+  }
 
   const scenes = [];
   let cam = camStart;
   const add = (sc) => {
     sc.dur *= pace;
     sc.from = sc.from || cam;
+    if (sc.minDur) sc.dur = Math.max(sc.dur, sc.minDur());
     if (sc.to) cam = sc.to;
     scenes.push(sc);
   };
 
   const roadsSel = S.roads || [];
   const info = S.info || {};
-  const clean = !!S.opts.clean; // video sạch: không tiêu đề, giá, liên hệ, phụ đề
+  const clean = S.opts.clean !== false; // video sạch: không tiêu đề, giá, liên hệ, phụ đề
   const areaM2 = S.plotArea || (plot ? polygonArea(plot) : 0);
   const areaText = areaM2 ? fmtArea(areaM2) : (info.area || '');
   // Chiều dài các cạnh: ưu tiên số tính từ X,Y sổ đỏ (khớp số trên sổ)
@@ -174,11 +196,13 @@ export function buildTimeline(S) {
   // 1. Mở đầu – lao thẳng từ trên cao xuống lô đất
   add({
     name: 'intro', dur: 2.8, to: hasLot ? camTop : camPlot,
+    minDur() { return moveDuration(this.from, this.to, 0.95); },
     cam(p) { return lerpCam(this.from, this.to, ease.inOut(seg(p, 0, 0.95))); },
     ms(p, lt) { return { plot: seg(p, 0.5, 1), glow: seg(p, 0.5, 1), plot3d: hasLot ? 0 : ease.out(seg(p, 0.55, 1)), roads: 0 }; },
     draw(ctx, p, lt, E) {
       if (!plot) drawPlotMarker(ctx, E, lt, seg(p, 0.5, 0.8), clean ? null : 'VỊ TRÍ');
       if (!clean) drawTitle(ctx, E, ease.out(seg(p, 0.1, 0.4)));
+      else if (styled) drawLookBookend(ctx, E, ease.out(seg(p, 0.1, 0.4)), false);
     },
   });
 
@@ -200,27 +224,35 @@ export function buildTimeline(S) {
 
   // 2. Flycam bay vòng quanh vị trí + thông tin
   const orbit = [0, 90, 180, 360].includes(+S.opts.orbit) ? +S.opts.orbit : 360;
-  // 360°: 0 → 360 (kết thúc đúng hướng Bắc). 90°/180°: lia đối xứng quanh hướng Bắc để cảnh sau chỉ cần xoay về một nửa góc
-  const orbitB0 = orbit >= 360 ? 0 : -orbit / 2;
+  // Vào/ra quỹ đạo ngay trong plot: 90°/180° chạm đủ hai cực rồi về Bắc trước ranh cảnh.
   const orbitDur = orbit >= 360 ? 9 : orbit >= 180 ? 6.8 : orbit >= 90 ? 5.4 : 4.8;
-  const camOrbit = { ...camPlot, bearing: camPlot.bearing + orbitB0 + orbit };
+  const camOrbit = { ...camPlot, pitch: 60, bearing: 0 };
   const cardAt = orbit >= 180 ? 0.3 : 0.08; // để người xem thấy flycam trước khi hiện thẻ thông tin
   add({
     name: 'plot', dur: orbitDur + (roadsSel.length ? 0.8 : 0), to: camOrbit,
+    minDur() {
+      const zoom = this.from.zoom > zPlot + 0.225 ? zPlot : zPlot + 0.45;
+      return moveDuration(this.from, { ...camOrbit, zoom, pitch: 64 }, 0.35) + Math.PI * 0.45 / 8;
+    },
     cam(p) {
-      const k = orbit >= 180 ? (1 - Math.cos(Math.PI * p)) / 2 : ease.inOut(p); // xoay đều, mượt hai đầu
+      const half = orbit / 2;
+      const bearing = orbit === 360
+        ? 180 * (1 - Math.cos(Math.PI * seg(p, 0.12, 0.95)))
+        : p < 0.25 ? -half * ease.inOut(seg(p, 0, 0.25))
+        : p < 0.75 ? -half + orbit * ease.inOut(seg(p, 0.25, 0.75))
+        : half * (1 - ease.inOut(seg(p, 0.75, 0.95)));
       const orb = {
         center: plotC,
         zoom: zPlot + 0.45 * Math.sin(Math.PI * p),
         pitch: 60 + 4 * Math.sin(Math.PI * p),
-        bearing: camPlot.bearing + orbitB0 + orbit * k,
+        bearing,
         pad: plotPad,
       };
-      // 25% đầu: nghiêng dần camera từ khung nhìn thẳng sang quỹ đạo flycam
-      const b = ease.inOut(seg(p, 0, 0.25));
+      // Nghiêng/zoom khi vào quỹ đạo; bearing theo hàm riêng để không hụt cực âm.
+      const b = ease.inOut(seg(p, 0, 0.35));
       if (b >= 1) return orb;
       const c = lerpCam(this.from, orb, b);
-      c.bearing = this.from.bearing + (orb.bearing - this.from.bearing) * b;
+      c.bearing = bearing;
       return c;
     },
     ms(p, lt) { return { plot: 0.6 + 0.4 * Math.sin(lt * 4), glow: 0.6 + 0.4 * Math.sin(lt * 4), plot3d: ease.inOut(seg(p, 0, 0.25)), roads: ease.out(seg(p, cardAt + 0.1, cardAt + 0.3)) }; },
@@ -246,6 +278,7 @@ export function buildTimeline(S) {
     const sub = cn.distance < 25 ? 'Ngay mặt tiền đường' : routeSub(cn.distance, cn.road);
     add({
       name: 'road', dur: 4, to,
+      minDur() { return chaseDuration(this, ch, 0.18, 0.66); },
       cam: chaseCamFn(ch, 0.18, 0.66),
       ms(p) {
         const f = ease.inOut(seg(p, 0.18, 0.66));
@@ -274,6 +307,7 @@ export function buildTimeline(S) {
     const fi = fit(all, L.fitPad, 16);
     add({
       name: 'iso', dur: 4.6, to: { ...fi, pitch: 0, bearing: 0 },
+      minDur() { return moveDuration(this.from, this.to, 0.45, arcFor(this.from, this.to, cw) * 0.3); },
       cam(p) { return lerpCam(this.from, this.to, ease.inOut(seg(p, 0, 0.45)), arcFor(this.from, this.to, cw) * 0.3); },
       ms(p) {
         return { plot: 1, roads: 0.5, iso: { 5: ease.out(seg(p, 0.3, 0.45)), 10: ease.out(seg(p, 0.48, 0.63)), 15: ease.out(seg(p, 0.66, 0.81)) } };
@@ -287,9 +321,9 @@ export function buildTimeline(S) {
 
   // 4. Tiện ích xung quanh
   const doneRoutes = [];
+  const scanR = Number.isFinite(S.opts.radius) && S.opts.radius > 0 ? S.opts.radius : 3000;
   // 4a. Radar quét theo bán kính chọn tiện ích: tia quét đi qua tiện ích nào thì tiện ích đó hiện lên
   if (pois.length && S.opts.mode !== 'radar') {
-    const scanR = S.opts.radius || Math.max(...pois.map((x) => x.dist)) * 1.08;
     const fs = fit(circlePolygon(plotC, scanR, 24), L.fitPad, 17);
     const wide = { ...fs, pitch: 30, bearing: 0, pad: NOPAD };
     // quét xong thì sà xuống gần lô đất -> cảnh tiện ích đầu không phải zoom gắt
@@ -299,6 +333,10 @@ export function buildTimeline(S) {
     const headAt = (p) => 450 * seg(p, 0.18, 0.74); // 1 vòng + 1/4 vòng
     add({
       name: 'scan', dur: 6.6, to,
+      minDur() {
+        return Math.max(moveDuration(this.from, wide, 0.2, arcFor(this.from, wide, cw) * 0.3),
+          moveDuration(wide, to, 0.24));
+      },
       pings: bs.map((b) => 0.18 + (b / 450) * 0.56), // thời điểm (tỉ lệ cảnh) tia quét đi qua từng tiện ích – cho SFX
       cam(p) {
         if (p < 0.76) return lerpCam(this.from, wide, ease.inOut(seg(p, 0, 0.2)), arcFor(this.from, wide, cw) * 0.3);
@@ -315,27 +353,26 @@ export function buildTimeline(S) {
     });
   }
   if (pois.length && S.opts.mode === 'radar') {
-    const all = pois.map((x) => x.lngLat).concat([center]);
-    const fr = fit(all, L.fitPad, 17);
-    const maxD = Math.max(...pois.map((x) => x.dist)) * 1.08;
+    const fr = fit(circlePolygon(plotC, scanR, 24), L.fitPad, 17);
     add({
       name: 'radar', dur: 3 + pois.length * 0.45, to: { ...fr, pitch: 15, bearing: 0 },
+      minDur() { return moveDuration(this.from, this.to, 0.3, arcFor(this.from, this.to, cw) * 0.4); },
       cam(p) { return lerpCam(this.from, this.to, ease.inOut(seg(p, 0, 0.3)), arcFor(this.from, this.to, cw) * 0.4); },
       ms(p) {
-        const r = maxD * ease.inOut(seg(p, 0.25, 0.85));
+        const r = scanR * ease.inOut(seg(p, 0.25, 0.85));
         const q = Math.round(r / 5);
         return {
           plot: 1, roads: 0.5,
-          radar: r > 1 ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [circlePolygon(center, r)] } }] } : null,
+          radar: r > 1 ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [circlePolygon(plotC, r)] } }] } : null,
           radarKey: 'r' + q,
         };
       },
       draw(ctx, p, lt, E) {
-        const r = maxD * ease.inOut(seg(p, 0.25, 0.85));
+        const r = scanR * ease.inOut(seg(p, 0.25, 0.85));
         drawPlotMarker(ctx, E, lt, 1, null);
         const shown = pois.filter((x) => x.dist <= r);
         drawPoiLabels(ctx, E, shown.map((x) => ({ poi: x, a: 1 })), false, true);
-        drawHeader(ctx, E, 'TIỆN ÍCH XUNG QUANH', `${pois.length} tiện ích trong bán kính ${fmtDist(maxD)}`, ease.out(seg(p, 0.05, 0.25)));
+        drawHeader(ctx, E, 'TIỆN ÍCH XUNG QUANH', `${pois.length} tiện ích trong bán kính ${fmtDist(scanR)}`, ease.out(seg(p, 0.05, 0.25)));
       },
     });
   } else {
@@ -348,6 +385,7 @@ export function buildTimeline(S) {
       const prev = doneRoutes.slice();
       add({
         name: 'poi', dur: 3.4 + clamp(ch.len / 700, 0.4, 2.2), to,
+        minDur() { return chaseDuration(this, ch, 0.14, 0.72); },
         cam: chaseCamFn(ch, 0.14, 0.72),
         ms(p) {
           const f = ease.inOut(seg(p, 0.14, 0.72));
@@ -383,6 +421,7 @@ export function buildTimeline(S) {
     const routesFC = { type: 'FeatureCollection', features: doneRoutes.map((r) => lineF(r.coords, r.color, false)) };
     add({
       name: 'overview', dur: 4.6, to: to2,
+      minDur() { return moveDuration(this.from, to, 0.4, arcFor(this.from, to, cw) * 0.3); },
       cam(p) {
         if (p < 0.4) return lerpCam(this.from, to, ease.inOut(p / 0.4), arcFor(this.from, to, cw) * 0.3);
         return lerpCam(to, to2, (p - 0.4) / 0.6);
@@ -414,6 +453,7 @@ export function buildTimeline(S) {
       const to = { ...fr, zoom: fr.zoom - 0.1, pitch: 35, bearing: 0, pad: NOPAD };
       add({
         name: 'region', dur: 3.6 + clamp(ch.len / 12000, 0.6, 2.4), to,
+        minDur() { return chaseDuration(this, ch, 0.24, 0.72); },
         cam: chaseCamFn(ch, 0.24, 0.72),
         ms(p) {
           const f = ease.inOut(seg(p, 0.24, 0.72));
@@ -439,6 +479,7 @@ export function buildTimeline(S) {
     const allRoutes = { type: 'FeatureCollection', features: lms.map((l, i) => lineF(lcoords[i], l.color, false)) };
     add({
       name: 'region-all', dur: 3.6, to: to2,
+      minDur() { return moveDuration(this.from, to, 0.35, arcFor(this.from, to, cw) * 0.3); },
       cam(p) {
         if (p < 0.35) return lerpCam(this.from, to, ease.inOut(p / 0.35), arcFor(this.from, to, cw) * 0.3);
         return lerpCam(to, to2, (p - 0.35) / 0.65);
@@ -464,6 +505,7 @@ export function buildTimeline(S) {
     const lOf = (p, i) => ease.out(seg(p, 0.7 + i * 0.04, 0.84 + i * 0.04));
     add({
       name: 'infra', dur: 3.4 + n * 1.5, to,
+      minDur() { return moveDuration(this.from, this.to, 0.2, arcFor(this.from, this.to, cw) * 0.6); },
       cam(p) { return lerpCam(this.from, this.to, ease.inOut(seg(p, 0, 0.2)), arcFor(this.from, this.to, cw) * 0.6); },
       ms(p) {
         const features = [];
@@ -538,11 +580,15 @@ export function buildTimeline(S) {
   const camEnd = { ...camPlot, zoom: camPlot.zoom - 1.3, pitch: 45, bearing: 0, pad: NOPAD };
   add({
     name: 'outro', dur: 4.6, to: camEnd,
+    minDur() { return moveDuration(this.from, this.to, 1, arcFor(this.from, this.to, cw) * 0.4); },
     cam(p) { return lerpCam(this.from, this.to, ease.inOut(p), arcFor(this.from, this.to, cw) * 0.4); },
     ms(p, lt) { return { plot: 1, glow: 0.6 + 0.4 * Math.sin(lt * 4), roads: 0.4, routesKey: 'all' }; },
     draw(ctx, p, lt, E) {
       drawPlotMarker(ctx, E, lt, 1, null);
-      if (clean) { drawLotGlow(ctx, E, lt, 1); drawAreaLabel(ctx, E, 1, false); }
+      if (clean) {
+        drawLotGlow(ctx, E, lt, 1); drawAreaLabel(ctx, E, 1, false);
+        if (styled) drawLookBookend(ctx, E, ease.out(seg(p, 0.1, 0.35)), true);
+      }
       else drawOutro(ctx, E, ease.out(seg(p, 0.1, 0.35)));
     },
   });
@@ -551,12 +597,35 @@ export function buildTimeline(S) {
   const CHAPTERS = { road: 'Đường chính', scan: 'Tiện ích xung quanh', radar: 'Tiện ích xung quanh', iso: 'Thời gian di chuyển', region: 'Kết nối vùng', infra: 'Hạ tầng giao thông' };
   for (const [n, title] of Object.entries(CHAPTERS)) { const sc = scenes.find((x) => x.name === n); if (sc) sc.chapter = title; }
 
+  const occurrences = new Map();
+  for (const sc of scenes) {
+    const occurrence = occurrences.get(sc.name) || 0;
+    sc.sceneKey = `${sc.name}:${occurrence}`;
+    occurrences.set(sc.name, occurrence + 1);
+  }
+  const narration = new Map();
+  const ignoredNarrationKeys = new Set();
+  if (S.narration !== undefined && !Array.isArray(S.narration)) throw new TypeError('Lời đọc theo cảnh phải là một danh sách.');
+  const hasNarration = !!S.narration?.length;
+  for (const item of S.narration || []) {
+    if (!item || typeof item.sceneKey !== 'string' || typeof item.text !== 'string' ||
+        (item.duration !== undefined && (!Number.isFinite(item.duration) || item.duration < 0))) {
+      throw new TypeError('Mỗi lời đọc cần sceneKey, text; duration nếu có phải hữu hạn không âm.');
+    }
+    const sc = scenes.find(s => s.sceneKey === item.sceneKey);
+    // Đổi tiện ích/chế độ có thể bỏ cảnh trước khi app tạo lại lời đọc.
+    if (!sc) { ignoredNarrationKeys.add(item.sceneKey); continue; }
+    if (narration.has(item.sceneKey)) throw new RangeError(`Trùng lời đọc cho cảnh ${item.sceneKey}`);
+    narration.set(item.sceneKey, item);
+    if (item.duration !== undefined) sc.dur = Math.max(sc.dur, item.duration + 0.25);
+  }
+
   // Thời lượng & thời điểm bắt đầu
   let total = 0;
   for (const s of scenes) { s.start = total; total += s.dur; }
 
   // Kéo giãn theo độ dài giọng đọc nếu cần
-  const voiceEnd = S.voiceDuration ? S.voiceDuration + (S.opts.voiceDelay || 0.5) + 0.8 : 0;
+  const voiceEnd = !hasNarration && S.voiceDuration ? S.voiceDuration + (S.opts.voiceDelay ?? 0.5) + 0.8 : 0;
   if (voiceEnd > total) {
     const k = voiceEnd / total;
     total = 0;
@@ -565,17 +634,29 @@ export function buildTimeline(S) {
 
   // Phụ đề
   const subs = [];
-  if (S.opts.subtitles && S.script) {
-    const sentences = splitSentences(S.script);
-    const t0 = S.voiceDuration ? S.opts.voiceDelay || 0.5 : 0.4;
-    const t1 = S.voiceDuration ? t0 + S.voiceDuration : total - 0.3;
+  function addSubs(text, start, end, sceneKey) {
+    const sentences = splitSentences(text);
     const chars = sentences.reduce((a, s) => a + s.length + 8, 0);
-    let t = t0;
-    for (const s of sentences) {
-      const d = ((s.length + 8) / chars) * (t1 - t0);
-      subs.push({ text: s, start: t, end: t + d });
+    let t = start;
+    for (const sentence of sentences) {
+      const d = ((sentence.length + 8) / chars) * (end - start);
+      subs.push({ text: sentence, start: t, end: t + d, ...(sceneKey ? { sceneKey } : {}) });
       t += d;
     }
+  }
+  if (S.opts.subtitles && !clean && hasNarration) {
+    for (const sc of scenes) {
+      const item = narration.get(sc.sceneKey);
+      if (item) {
+        const duration = item.duration ?? Math.max(0, sc.dur - 0.25);
+        if (duration > 0) addSubs(item.text, sc.start, sc.start + duration, sc.sceneKey);
+      }
+    }
+  } else if (S.opts.subtitles && !clean && S.script) {
+    const sentences = splitSentences(S.script);
+    const t0 = S.voiceDuration ? S.opts.voiceDelay ?? 0.5 : 0.4;
+    const t1 = S.voiceDuration ? t0 + S.voiceDuration : total - 0.3;
+    addSubs(sentences.join('\n'), t0, t1);
   }
 
   // ===== hàm vẽ dùng chung =====
@@ -584,7 +665,7 @@ export function buildTimeline(S) {
     const [x, y] = E.project(plot ? centroidOf(plot) : center);
     ctx.save();
     ctx.globalAlpha = a;
-    plotMarker(ctx, x, y, E.u, lt, theme, label);
+    plotMarker(ctx, x, y, E.u, lt, theme, label, look);
     ctx.restore();
   }
 
@@ -604,18 +685,21 @@ export function buildTimeline(S) {
     ctx.translate(x, y);
     ctx.scale(a, a);
     const size = big ? 58 : 34;
-    font(ctx, size * u, 800);
+    font(ctx, size * u, 800, 'number');
     const w = ctx.measureText(areaText).width + 44 * u;
     const h = (size + 26) * u;
-    shadow(ctx, 30 * u, hexA(theme, 0.9));
-    rrect(ctx, -w / 2, -h / 2, w, h, h / 2);
-    ctx.fillStyle = hexA(theme, 0.92);
-    ctx.fill();
-    noShadow(ctx);
-    ctx.lineWidth = 3 * u;
-    ctx.strokeStyle = 'rgba(255,255,255,.9)';
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
+    if (styled) lookPanel(ctx, -w / 2, -h / 2, w, h, u, look);
+    else {
+      shadow(ctx, 30 * u, hexA(theme, 0.9));
+      rrect(ctx, -w / 2, -h / 2, w, h, h / 2);
+      ctx.fillStyle = hexA(theme, 0.92);
+      ctx.fill();
+      noShadow(ctx);
+      ctx.lineWidth = 3 * u;
+      ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.stroke();
+    }
+    ctx.fillStyle = styled ? look.ink : '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(areaText, 0, 2 * u);
@@ -624,6 +708,7 @@ export function buildTimeline(S) {
 
   function drawTitle(ctx, E, a) {
     if (a <= 0) return;
+    if (styled) { drawLookTitle(ctx, E, a); return; }
     const u = E.u;
     ctx.save();
     ctx.globalAlpha = a;
@@ -675,9 +760,106 @@ export function buildTimeline(S) {
     return rows.slice(0, 7);
   }
 
+  function lookText(ctx, text, x, y, maxW, size, role = 'body', maxLines = 2, align = 'left') {
+    font(ctx, size, 700, role);
+    const lines = wrap(ctx, text, maxW, maxLines);
+    ctx.textAlign = align; ctx.textBaseline = 'top';
+    lines.forEach((line, i) => ctx.fillText(line, x, y + i * size * 1.3));
+    return lines.length * size * 1.3;
+  }
+
+  function drawLookBookend(ctx, E, a, ending) {
+    const u = E.u, w = E.W * 0.84, x = E.W * 0.08;
+    const y = E.H * (ending ? 0.78 : 0.12);
+    ctx.save(); ctx.globalAlpha = a * 0.85;
+    lookMotif(ctx, x, y, Math.min(w, 300 * u), 42 * u, u, look, E.t);
+    if (look.layout === 'spec') {
+      ctx.strokeStyle = theme; ctx.lineWidth = u;
+      ctx.strokeRect(x, E.H * 0.1, w, E.H * 0.74);
+    } else if (look.layout === 'ledger') {
+      ctx.fillStyle = look.panel; ctx.fillRect(0, ending ? E.H * 0.87 : E.H * 0.08, E.W, 8 * u);
+    } else if (look.layout === 'tiles') {
+      ctx.strokeStyle = theme; ctx.lineWidth = 2 * u;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.arc(E.W * 0.85, y + 30 * u, (28 + i * 13 + a * 6) * u, -Math.PI * 0.7, Math.PI * 0.6); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawLookTitle(ctx, E, a) {
+    const u = E.u, x = E.W * 0.06, w = landscape ? E.W * 0.57 : E.W * 0.88;
+    const title = info.title || 'Bất động sản', tag = (info.tag || 'BÁN').toLocaleUpperCase('vi');
+    const size = (landscape ? 52 : 50) * u * look.titleScale;
+    font(ctx, size, 800, 'title');
+    const titleH = wrap(ctx, title, w - 70 * u, 3).length * size * 1.3;
+    const h = titleH + (info.address ? 134 : 90) * u;
+    let y = E.H * 0.12;
+    if (look.layout === 'lines') y = E.H * 0.61;
+    if (look.layout === 'steps') y = E.H * 0.55;
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.translate(0, (1 - a) * (look.layout === 'steps' ? 45 : -22) * u);
+    lookPanel(ctx, x, y, w, h, u, look);
+    const inset = look.layout === 'spec' ? 30 : 24, tx = x + inset * u;
+    let ty = y + 22 * u;
+    ctx.fillStyle = look.muted;
+    lookText(ctx, look.layout === 'spec' ? `[ ${tag} ] / VỊ TRÍ` : tag, tx, ty, w - 60 * u, 20 * u);
+    ty += 42 * u;
+    ctx.fillStyle = look.ink;
+    ty += lookText(ctx, title, tx, ty, w - 70 * u, size, 'title', 3);
+    if (info.address) {
+      ctx.fillStyle = look.muted;
+      lookText(ctx, info.address, tx, ty + 10 * u, w - 64 * u, 23 * u, 'body', 2);
+    }
+    lookMotif(ctx, x + w - 118 * u, y + 12 * u, 90 * u, 28 * u, u, look, E.t);
+    ctx.restore();
+  }
+
+  function drawLookInfo(ctx, E, rows, a) {
+    const u = E.u, x = E.W * L.info.x, w = E.W * L.info.w, y = E.H * L.info.y;
+    const tiles = look.layout === 'tiles', gap = 10 * u;
+    const columns = ((tiles && w > 580 * u) || (rows.length > 4 && w > 700 * u)) ? 2 : 1;
+    const count = Math.ceil(rows.length / columns);
+    const rowH = Math.min((tiles ? 106 : look.layout === 'spec' ? 64 : 72) * u, (E.H * 0.92 - y - 94 * u) / count);
+    const h = 94 * u + count * rowH;
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.translate((1 - a) * 36 * u, 0);
+    lookPanel(ctx, x, y, w, h, u, look);
+    ctx.fillStyle = look.muted;
+    lookText(ctx, 'THÔNG TIN BẤT ĐỘNG SẢN', x + 24 * u, y + 22 * u, w - 110 * u, 22 * u, 'title', 1);
+    lookMotif(ctx, x + w - 72 * u, y + 18 * u, 44 * u, 26 * u, u, look, E.t);
+    rows.forEach((row, i) => {
+      const colW = (w - 48 * u - gap * (columns - 1)) / columns;
+      const rx = x + 24 * u + (i % columns) * (colW + gap), ry = y + 76 * u + Math.floor(i / columns) * rowH;
+      ctx.fillStyle = look.muted;
+      if (tiles || look.layout === 'organic') {
+        if (tiles) lookPanel(ctx, rx, ry, colW, rowH - gap, u * 0.5, look, { fill: 'rgba(255,255,255,.06)' });
+        lookText(ctx, row[1] || 'Ghi chú', rx + 12 * u, ry + 4 * u, colW - 24 * u, 20 * u);
+        ctx.fillStyle = look.ink;
+        lookText(ctx, row[2], rx + 12 * u, ry + 32 * u, colW - 24 * u, 29 * u, row[1] === 'Giá' ? 'number' : 'title', 1);
+      } else if (look.layout === 'steps') {
+        font(ctx, 40 * u, 800, 'number'); ctx.fillStyle = theme; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(String(i + 1).padStart(2, '0'), rx, ry + 2 * u);
+        ctx.fillStyle = look.muted;
+        lookText(ctx, row[1] || 'Ghi chú', rx + 70 * u, ry, colW - 70 * u, 18 * u);
+        ctx.fillStyle = look.ink;
+        lookText(ctx, row[2], rx + 70 * u, ry + 27 * u, colW - 70 * u, 29 * u, 'title', 1);
+      } else {
+        const valueX = rx + colW * 0.36;
+        lookText(ctx, row[1] || 'Ghi chú', rx, ry + 5 * u, colW * 0.33, 20 * u, 'body', 2);
+        ctx.fillStyle = look.ink;
+        lookText(ctx, row[2], valueX, ry + 3 * u, colW * 0.64, 28 * u, row[1] === 'Giá' ? 'number' : 'title', 1);
+        ctx.fillStyle = look.muted; ctx.globalAlpha = a * 0.3;
+        ctx.fillRect(rx, ry + rowH - 12 * u, colW, u); ctx.globalAlpha = a;
+      }
+    });
+    ctx.restore();
+  }
+
   function drawInfoCard(ctx, E, a, out = 1) {
     const rows = infoRows();
     if (!rows.length || a <= 0) return;
+    if (styled) { drawLookInfo(ctx, E, rows, a * out); return; }
     const u = E.u;
     const x = E.W * L.info.x, w = E.W * L.info.w;
     let y = E.H * L.info.y;
@@ -822,14 +1004,17 @@ export function buildTimeline(S) {
     const y = (landscape ? E.safe.y0 + 70 * u : E.safe.y1 - h) + (1 - a) * 40 * u;
     ctx.save();
     ctx.globalAlpha = a;
-    shadow(ctx, 26 * u, 'rgba(0,0,0,.5)');
-    rrect(ctx, x, y, w, h, 26 * u);
-    ctx.fillStyle = 'rgba(12,18,32,.86)';
-    ctx.fill();
-    noShadow(ctx);
-    ctx.lineWidth = 2 * u; ctx.strokeStyle = hexA(theme, 0.8); ctx.stroke();
+    if (styled) lookPanel(ctx, x, y, w, h, u, look);
+    else {
+      shadow(ctx, 26 * u, 'rgba(0,0,0,.5)');
+      rrect(ctx, x, y, w, h, 26 * u);
+      ctx.fillStyle = 'rgba(12,18,32,.86)';
+      ctx.fill();
+      noShadow(ctx);
+      ctx.lineWidth = 2 * u; ctx.strokeStyle = hexA(theme, 0.8); ctx.stroke();
+    }
     font(ctx, 22 * u, 800);
-    ctx.fillStyle = tint(theme, 0.35); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = styled ? look.muted : tint(theme, 0.35); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(`📍 ${pois.length} TIỆN ÍCH GẦN NHẤT`, x + 26 * u, y + 36 * u);
     list.forEach((x0, i) => {
       const ra = ease.out(seg(p, 0.28 + i * 0.04, 0.42 + i * 0.04));
@@ -844,22 +1029,47 @@ export function buildTimeline(S) {
       const r = x0.route, d = r ? r.distance : x0.dist;
       const dt = r ? `${fmtDist(d)} · ${Math.max(1, Math.round((d / 1000 / speed) * 60))}′` : `~${fmtDist(d)}`;
       font(ctx, 24 * u, 800);
-      ctx.textAlign = 'right'; ctx.fillStyle = tint(cat.color);
+      ctx.textAlign = 'right'; ctx.fillStyle = styled ? look.ink : tint(cat.color);
       ctx.fillText(dt, x + w - 24 * u, cy);
       const dw = ctx.measureText(dt).width;
       font(ctx, 25 * u, 600);
-      ctx.textAlign = 'left'; ctx.fillStyle = '#f1f5f9';
+      ctx.textAlign = 'left'; ctx.fillStyle = styled ? look.ink : '#f1f5f9';
       ctx.fillText(`${cat.icon} ${wrap(ctx, x0.name, w - 120 * u - dw - 40 * u, 1)[0] || ''}`, x + 74 * u, cy);
     });
     ctx.restore();
   }
 
-  // (8) Tiêu đề chương: chữ giãn cách lướt vào giữa khung trong 1,8 giây đầu cảnh – hiện cả khi Video sạch
+  // Tiêu đề chương trong 1,8 giây đầu cảnh.
   function drawChapter(ctx, E, title, tt) {
     const k = tt / 1.8;
-    if (k <= 0 || k >= 1) return;
+    if (k <= 0 || k >= 1 || clean) return;
     const u = E.u, inn = ease.out(seg(k, 0, 0.28)), out = ease.in(seg(k, 0.72, 1));
     const a = inn * (1 - out), y = E.H * 0.42;
+    if (styled) {
+      const number = String(Object.values(CHAPTERS).indexOf(title) + 1).padStart(2, '0');
+      const w = Math.min(E.W * 0.86, 1000 * u), h = (look.layout === 'steps' ? 210 : 170) * u;
+      const left = ['ledger', 'lines', 'organic'].includes(look.layout);
+      const x = left ? E.W * 0.06 : (E.W - w) / 2;
+      const cy = look.layout === 'lines' ? E.H * 0.68 : y - h / 2;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.translate((look.layout === 'steps' ? 1 : -1) * (1 - inn) * 40 * u, -out * 20 * u);
+      lookPanel(ctx, x, cy, w, h, u, look);
+      if (look.layout === 'steps') {
+        font(ctx, 132 * u, 900, 'number'); ctx.fillStyle = theme;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(number, x + 24 * u, cy + h / 2);
+        ctx.fillStyle = look.ink;
+        lookText(ctx, title.toLocaleUpperCase('vi'), x + 185 * u, cy + 57 * u, w - 210 * u, 46 * u, 'title', 2);
+      } else {
+        const inset = look.layout === 'spec' ? 38 : 28;
+        ctx.fillStyle = look.muted;
+        lookText(ctx, look.layout === 'spec' ? `PHẦN / ${number}` : `${number} —`, x + inset * u, cy + 20 * u, w * 0.7, 20 * u);
+        ctx.fillStyle = look.ink;
+        lookText(ctx, title, x + inset * u, cy + 61 * u, w - inset * 2 * u, (look.layout === 'spec' ? 41 : 48) * u * look.titleScale, 'title', 2);
+        lookMotif(ctx, x + w - 150 * u, cy + 17 * u, 112 * u, 30 * u, u, look, E.t);
+      }
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.globalAlpha = a;
     const band = ctx.createLinearGradient(0, 0, E.W, 0);
@@ -884,6 +1094,25 @@ export function buildTimeline(S) {
     const u = E.u, cat = CATS[poi.cat], col = tint(cat.color);
     const x = E.safe.x0, w = landscape ? E.W * 0.42 : Math.min(E.safe.x1 - x, E.W * 0.84); // chừa cạnh phải cho nút TikTok/Reels
     const h = 176 * u, y = E.safe.y1 - h + (1 - a) * 40 * u;
+    if (styled) {
+      ctx.save(); ctx.globalAlpha = a;
+      lookPanel(ctx, x, y, w, h, u, look, { accent: cat.color });
+      const numberWidth = look.layout === 'steps' ? 108 : 66;
+      font(ctx, (look.layout === 'steps' ? 66 : 35) * u, 800, 'number');
+      ctx.fillStyle = look.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1).padStart(2, '0'), x + 22 * u, y + h / 2);
+      const tx = x + numberWidth * u, tw = w - (numberWidth + 24) * u;
+      ctx.fillStyle = look.muted;
+      lookText(ctx, `${cat.label.toLocaleUpperCase('vi')} · ${i + 1}/${n}`, tx, y + 20 * u, tw, 20 * u, 'body', 1);
+      ctx.fillStyle = look.ink;
+      lookText(ctx, poi.name, tx, y + 53 * u, tw, 33 * u, 'title', 1);
+      const r = poi.route, pre = r && !r.road ? '~' : '', dist = (r ? r.distance : poi.dist) * f;
+      const mins = r ? ` · ${pre}${Math.max(1, Math.round(r.distance / 1000 / speed * 60 * f))} phút` : '';
+      lookText(ctx, pre + fmtDist(dist) + mins, tx, y + 111 * u, tw, 29 * u, 'number', 1);
+      ctx.fillStyle = theme; ctx.fillRect(tx, y + h - 12 * u, tw * clamp(f), 3 * u);
+      ctx.restore();
+      return;
+    }
     ctx.save();
     ctx.globalAlpha = a;
     shadow(ctx, 26 * u, hexA(cat.color, 0.5));
@@ -946,6 +1175,24 @@ export function buildTimeline(S) {
     ctx.save();
     ctx.globalAlpha = a;
     ctx.lineJoin = 'round';
+    if (styled && look.motif !== 'ribbon') {
+      path(); ctx.fillStyle = hexA(theme, look.layout === 'lines' ? 0.08 : 0.18); ctx.fill();
+      ctx.strokeStyle = look.layout === 'organic' ? look.secondary : theme;
+      ctx.lineWidth = (look.layout === 'steps' ? 6 : 3) * u;
+      if (look.layout === 'spec') ctx.setLineDash([8 * u, 5 * u]);
+      ctx.stroke(); ctx.setLineDash([]);
+      for (const [x, y] of pts) {
+        if (look.layout === 'organic') {
+          ctx.beginPath(); ctx.arc(x, y, 4 * u, 0, Math.PI * 2); ctx.fillStyle = theme; ctx.fill();
+        } else {
+          const d = (look.layout === 'steps' ? 10 : 6) * u;
+          ctx.beginPath(); ctx.moveTo(x - d, y); ctx.lineTo(x + d, y);
+          ctx.moveTo(x, y - d); ctx.lineTo(x, y + d); ctx.stroke();
+        }
+      }
+      ctx.restore();
+      return;
+    }
     // nền lô đất sáng nhẹ
     path();
     ctx.fillStyle = hexA(theme, 0.22 + 0.12 * pulse);
@@ -1010,6 +1257,19 @@ export function buildTimeline(S) {
     ctx.globalAlpha = a;
     const x = E.W * 0.06;
     const y = E.H * 0.11;
+    if (styled) {
+      font(ctx, (compact ? 28 : 34) * u, 800, 'title');
+      const titleWidth = ctx.measureText(title).width;
+      font(ctx, 22 * u, 600);
+      const w = Math.min(E.W * 0.88, Math.max(titleWidth, ctx.measureText(sub || '').width) + 52 * u);
+      const h = (compact ? 60 : 70) * u + (sub ? 34 * u : 0);
+      lookPanel(ctx, x, y, w, h, u, look);
+      ctx.fillStyle = look.ink;
+      lookText(ctx, title, x + 24 * u, y + 14 * u, w - 48 * u, (compact ? 28 : 34) * u, 'title', 1);
+      if (sub) { ctx.fillStyle = look.muted; lookText(ctx, sub, x + 24 * u, y + (compact ? 53 : 62) * u, w - 48 * u, 22 * u, 'body', 1); }
+      ctx.restore();
+      return;
+    }
     font(ctx, (compact ? 30 : 38) * u, 800);
     const tw = ctx.measureText(title).width;
     font(ctx, 22 * u, 600);
@@ -1102,6 +1362,7 @@ export function buildTimeline(S) {
 
   function drawOutro(ctx, E, a) {
     if (a <= 0) return;
+    if (styled) { drawLookOutro(ctx, E, a); return; }
     const u = E.u;
     ctx.save();
     ctx.globalAlpha = a;
@@ -1148,6 +1409,35 @@ export function buildTimeline(S) {
     ctx.restore();
   }
 
+  function drawLookOutro(ctx, E, a) {
+    const u = E.u, left = ['ledger', 'lines', 'steps'].includes(look.layout);
+    const w = landscape ? E.W * 0.62 : E.W * 0.86, x = left ? E.W * 0.07 : (E.W - w) / 2;
+    const padding = look.layout === 'spec' ? 40 : 30;
+    const tx = x + padding * u, maxW = w - padding * 2 * u;
+    const phoneSize = (look.layout === 'steps' ? 86 : look.layout === 'lines' ? 60 : 72) * u;
+    font(ctx, phoneSize, 800, 'number');
+    const phoneLines = info.phone ? wrap(ctx, info.phone, maxW, 2).length : 0;
+    const h = (170 + (info.agent ? 64 : 0) + (info.price ? 62 : 0) + (info.title ? 88 : 0)) * u + phoneLines * phoneSize * 1.3;
+    const y = look.layout === 'lines' ? E.H * 0.75 - h / 2 : Math.max(E.H * 0.15, (E.H - h) * 0.43);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(0,0,0,.38)'; ctx.fillRect(0, 0, E.W, E.H);
+    lookPanel(ctx, x, y, w, h, u, look);
+    let ty = y + 28 * u;
+    ctx.fillStyle = look.muted;
+    lookText(ctx, look.layout === 'spec' ? 'LIÊN HỆ / 01' : 'LIÊN HỆ XEM NHÀ', tx, ty, maxW - 120 * u, 24 * u, 'title', 1);
+    lookMotif(ctx, x + w - 125 * u, ty, 90 * u, 30 * u, u, look, E.t);
+    ty += 72 * u;
+    if (info.agent) { ctx.fillStyle = look.ink; ty += lookText(ctx, info.agent, tx, ty, maxW, 36 * u, 'title', 1) + 16 * u; }
+    if (info.phone) {
+      ctx.fillStyle = look.ink;
+      ty += lookText(ctx, info.phone, tx, ty, maxW, phoneSize, 'number', 2) + 12 * u;
+      ctx.fillStyle = look.muted; ty += lookText(ctx, 'Gọi điện · Zalo', tx, ty, maxW, 24 * u) + 20 * u;
+    }
+    if (info.price) { ctx.fillStyle = look.ink; ty += lookText(ctx, info.price, tx, ty, maxW, 32 * u, 'number', 1) + 16 * u; }
+    if (info.title) { ctx.fillStyle = look.muted; lookText(ctx, info.title, tx, ty, maxW, 25 * u, 'title', 2); }
+    ctx.restore();
+  }
+
   function drawGlobal(ctx, E, t, scene) {
     const u = E.u;
     // Thẻ môi giới góc trên
@@ -1162,7 +1452,7 @@ export function buildTimeline(S) {
     }
     // Phụ đề
     const sub = subs.find((s) => t >= s.start && t < s.end);
-    if (sub && !clean && scene.name !== 'outro') {
+    if (sub && !clean && (narration.size || scene.name !== 'outro')) {
       font(ctx, 34 * u, 700);
       const lines = wrap(ctx, sub.text, E.W * 0.86, 3);
       const lh = 46 * u;
@@ -1201,6 +1491,7 @@ export function buildTimeline(S) {
     duration: total,
     scenes,
     subs,
+    ignoredNarrationKeys: [...ignoredNarrationKeys],
     // Đặt camera và lớp bản đồ cho thời điểm t
     applyMap(t) {
       const { s, p, lt } = locate(t);

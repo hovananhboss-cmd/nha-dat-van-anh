@@ -1,0 +1,93 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { createHarness } = require('./studio.test.cjs');
+
+const project = { v: 4, center: [106.72126, 10.94027], fields: { o_bgm: false, o_sfx: false } };
+
+test('D01: gallery bảy canvas khác nhau, bàn phím và model chọn đúng theo nguồn', (t) => {
+  const h = createHarness(t, 'studio-development-gallery', 390);
+  h.open();
+  h.browser('wait', '--fn', 'window.__va.demoActive');
+  assert.equal(h.evaluate(() => window.__va.state.center), null);
+  h.tab('3 Nội dung'); h.browser('click', '#content-tab-style');
+  const images = h.evaluate(() => [...document.querySelectorAll('[data-video-look] canvas')].map((canvas) => canvas.toDataURL()));
+  assert.equal(images.length, 7); assert.equal(new Set(images).size, 7);
+  h.browser('click', '[data-video-look=signature]');
+  h.browser('press', 'End');
+  assert.equal(h.evaluate(() => document.getElementById('o_videoLook').value), 'blueprint');
+  h.browser('wait', '--fn', 'window.__va.demoActive');
+  assert.equal(h.evaluate(() => window.__va.state.center), null);
+  h.checkScreen();
+  h.browser('set', 'viewport', '1440', '900'); h.checkScreen();
+  h.browser('click', '#content-tab-audio'); h.browser('click', '#aiTools > summary');
+  h.openApiSettings();
+  assert.equal(h.evaluate(() => document.getElementById('aiTextModel').value), 'claude-opus-4-8');
+  assert.equal(h.evaluate(() => document.getElementById('aiVisionModel').disabled), true);
+  h.browser('select', '#aiTextProvider', 'kie');
+  assert.equal(h.evaluate(() => document.getElementById('aiTextModel').value), 'gpt-6-2-sol');
+  assert.equal(h.evaluate(() => document.getElementById('aiVisionModel').value), 'gpt-6-2-sol');
+  h.browser('select', '#aiVoiceProvider', 'motapis');
+  assert.equal(h.evaluate(() => document.getElementById('aiVoiceModel').disabled), true);
+  h.browser('select', '#aiVoiceProvider', 'kie');
+  assert.equal(h.evaluate(() => document.getElementById('aiVoiceModel').value), 'elevenlabs/text-to-speech-v4');
+  h.checkScreen();
+  h.closeApiSettings();
+});
+
+test('D02: viết lại một cảnh bằng AI giữ nguyên các cảnh khác và hiện thao tác riêng', async (t) => {
+  const h = createHarness(t, 'studio-development-scene');
+  h.open(); h.loadProject(project);
+  h.tab('3 Nội dung'); h.browser('click', '#content-tab-audio');
+  h.browser('click', '#btnSceneScript');
+  h.browser('wait', '--fn', 'window.__va.state.narration.length > 0');
+  const before = h.evaluate(() => window.__va.state.narration.map(({ sceneKey, text }) => ({ sceneKey, text })));
+  const row = { sceneKey: before[0].sceneKey, text: 'Vị trí căn nhà.' };
+  const url = 'https://motapis.com/v1/chat/completions';
+  h.browser('network', 'route', url, '--body', JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ scenes: [row] }) } }] }), '--allow-origin', 'http://127.0.0.1:8000');
+  h.evaluate((mockUrl) => { window.__qa.mockUrls = [mockUrl]; }, url);
+  h.browser('click', '#aiTools > summary');
+  h.openApiSettings(); h.browser('fill', '#aiKey', 'qa-not-a-real-key'); h.closeApiSettings();
+  h.browser('check', '#aiConsent');
+  h.browser('click', '[data-scene-script="intro:0"]');
+  h.browser('wait', '--fn', 'document.getElementById("aiStatus").textContent.includes("Đã tạo kịch bản bằng AI")');
+  const after = h.evaluate(() => window.__va.state.narration.map(({ sceneKey, text }) => ({ sceneKey, text })));
+  assert.deepEqual(after[0], row); assert.deepEqual(after.slice(1), before.slice(1));
+  assert.equal(h.evaluate(() => [...document.querySelectorAll('[data-scene-preview]')].every((button) => button.disabled)), true);
+  assert.equal(h.evaluate(() => document.querySelectorAll('[data-scene-voice]').length), before.length);
+  const body = h.evaluate((endpoint) => JSON.parse(window.__qa.requests.find((request) => request.url === endpoint).body), url);
+  const input = JSON.parse(body.messages.at(-1).content);
+  assert.equal(input.scenes.length, 1); assert.equal(input.scenes[0].sceneKey, row.sceneKey);
+  h.checkScreen();
+  h.browser('network', 'unroute', url);
+});
+
+test('D03: crop thật giữ đúng pixel ảnh, vùng trống bị chặn và không gửi dữ liệu khi chưa đồng ý', async (t) => {
+  const h = createHarness(t, 'studio-development-crop', 390);
+  h.open(); h.loadProject(project);
+  h.browser('click', '#vnBox > summary');
+  h.browser('uncheck', '#o_autoReadCorners');
+  const result = await h.evaluate(async () => {
+    const { cropCornerImage } = await import('./js/corners-ocr.js');
+    const canvas = document.createElement('canvas'); canvas.width = 200; canvas.height = 100;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = '#00ff00'; ctx.fillRect(100, 0, 100, 100);
+    const file = new File([await new Promise((resolve) => canvas.toBlob(resolve))], 'synthetic.png', { type: 'image/png' });
+    const transfer = new DataTransfer(); transfer.items.add(file);
+    const upload = document.getElementById('fileCornersImage'); upload.files = transfer.files;
+    upload.dispatchEvent(new Event('change', { bubbles: true }));
+    const crop = await cropCornerImage({ file, crop: { x: 50, y: 0, width: 50, height: 100 } });
+    const image = await createImageBitmap(crop); canvas.width = image.width; canvas.height = image.height;
+    ctx.drawImage(image, 0, 0); const pixel = [...ctx.getImageData(10, 10, 1, 1).data];
+    const size = [image.width, image.height]; image.close(); return { size, pixel };
+  });
+  assert.deepEqual(result, { size: [100, 100], pixel: [0, 255, 0, 255] });
+  h.browser('fill', '#ocrCropX', '50'); h.browser('fill', '#ocrCropWidth', '50');
+  assert.equal(h.evaluate(() => document.getElementById('ocrCropOverlay').style.getPropertyValue('--ocr-crop-x')), '50%');
+  h.browser('fill', '#ocrCropX', '');
+  assert.equal(h.evaluate(() => document.getElementById('ocrCropX').getAttribute('aria-invalid')), 'true');
+  h.browser('click', '#btnReadImage');
+  h.browser('wait', '--fn', 'document.getElementById("ocrStatus").classList.contains("err")');
+  assert.equal(h.evaluate(() => window.__va.state.plot.length), 0);
+  assert.equal(h.evaluate(() => window.__qa.requests.some(({ url }) => /api\.kie\.ai|motapis\.com/.test(url))), false);
+  h.checkScreen();
+});

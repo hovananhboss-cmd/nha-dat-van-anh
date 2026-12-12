@@ -2,6 +2,30 @@ import { CUSTOM_STYLES, ARTISTIC_THEMES } from './mapstyles.js';
 // Bản đồ "sân khấu" dùng để xem trước và xuất video (không tương tác)
 const OFM = 'https://tiles.openfreemap.org/styles/';
 
+function disablePaintTransitions(style) {
+  return {
+    ...style,
+    transition: { ...style.transition, duration: 0, delay: 0 },
+    layers: style.layers.map((layer) => {
+      if (!layer.paint) return layer;
+      const paint = { ...layer.paint };
+      for (const key of Object.keys(paint)) {
+        if (key.endsWith('-transition')) paint[key] = { ...paint[key], duration: 0, delay: 0 };
+      }
+      return { ...layer, paint };
+    }),
+  };
+}
+
+function sameData(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  return aKeys.length === bKeys.length && aKeys.every((key) =>
+    Object.hasOwn(b, key) && sameData(a[key], b[key]));
+}
+
 export const MAP_STYLES = {
   satellite: { label: '🛰️ Vệ tinh + tên đường (khuyên dùng)', custom: 'satellite', credit: 'Ảnh vệ tinh: Esri, Maxar, Earthstar Geographics · © OpenStreetMap contributors' },
   night: { label: '🌙 Đêm sang trọng', custom: 'night', credit: '© OpenStreetMap · OpenFreeMap', haze: '#0b1324' },
@@ -43,7 +67,6 @@ export class Stage {
       this.styleId = styleId;
       this.map = new maplibregl.Map({
         container: this.container,
-        style: styleFor(styleId),
         center: center || [105.85, 21.03],
         zoom: 14,
         interactive: false,
@@ -57,6 +80,10 @@ export class Stage {
       this.map.on('style.load', () => this._setupLayers());
       this.map.once('load', () => resolve());
       this.map.on('error', (e) => console.warn('map error', e && e.error && e.error.message));
+      this.map.setStyle(styleFor(styleId), {
+        diff: false,
+        transformStyle: (_previous, next) => disablePaintTransitions(next),
+      });
     });
   }
 
@@ -65,7 +92,10 @@ export class Stage {
     this.styleId = styleId;
     return new Promise((resolve) => {
       this.map.once('style.load', () => setTimeout(resolve, 50));
-      this.map.setStyle(styleFor(styleId), { diff: false });
+      this.map.setStyle(styleFor(styleId), {
+        diff: false,
+        transformStyle: (_previous, next) => disablePaintTransitions(next),
+      });
     });
   }
 
@@ -171,17 +201,20 @@ export class Stage {
     this.paint('va-roads-glow', 'line-opacity', (ms.roads || 0) * 0.6);
     this.paint('va-roads2', 'line-opacity', (ms.roads || 0) * 0.85);
     for (const id of this.labelIds) this.paint(id, 'text-opacity', ms.labels ?? 1);
-    if (ms.routesKey !== this.cache.routesKey) {
+    const routes = ms.routes || EMPTY;
+    if (ms.routesKey !== this.cache.routesKey || !sameData(routes, this.data.routes)) {
       this.cache.routesKey = ms.routesKey;
-      this.setData('routes', ms.routes || EMPTY);
+      this.setData('routes', routes);
     }
-    if (ms.infraKey !== this.cache.infraKey) {
+    const infra = ms.infra || EMPTY;
+    if (ms.infraKey !== this.cache.infraKey || !sameData(infra, this.data.infra)) {
       this.cache.infraKey = ms.infraKey;
-      this.setData('infra', ms.infra || EMPTY);
+      this.setData('infra', infra);
     }
-    if (ms.radarKey !== this.cache.radarKey) {
+    const radar = ms.radar || EMPTY;
+    if (ms.radarKey !== this.cache.radarKey || !sameData(radar, this.data.radar)) {
       this.cache.radarKey = ms.radarKey;
-      this.setData('radar', ms.radar || EMPTY);
+      this.setData('radar', radar);
     }
   }
 
