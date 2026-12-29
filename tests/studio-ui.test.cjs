@@ -36,7 +36,6 @@ assert.match(ui, /data-content-tab/);
 assert.match(ui, /data-content-panel/);
 assert.match(ui, /va:scan-complete/);
 assert.match(ui, /va:project-opened/);
-assert.match(ui, /requestFullscreen\(\)\.catch/);
 
 function controlTag(id) {
   const tag = html.match(new RegExp(`<[^>]+\\bid="${id}"[^>]*>`))?.[0];

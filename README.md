@@ -39,6 +39,7 @@ Camera luôn giữ hướng Bắc, chỉ xoay ở cảnh flycam. Thẻ chữ ch�
 
 1. Mở trang web, tốt nhất bằng **Chrome hoặc Edge** trên máy tính hay Android. iPhone dùng Safari iOS 16.4 trở lên.
 2. Làm lần lượt **4 bước: Vị trí → Tiện ích → Nội dung → Xuất**. Bước Nội dung có các tab **Thông tin, Phong cách, Âm thanh**. Bấm **"Dựng & xem trước"** để kiểm tra video (đường đi được tính sẵn trong lúc bạn chọn tiện ích).
+   Bấm **"Toàn màn hình"** (hoặc phím **F**, hoặc nhấp đúp vào video) để xem phóng to: phím cách phát/dừng, ← → tua 5 giây, **Esc** để thoát.
 3. Bấm **"Xuất MP4"**, giữ màn hình sáng và ở yên tab cho tới khi xong. Máy tính có card đồ hoạ xuất nhanh hơn nhiều so với điện thoại.
 4. Đưa file MP4 vào CapCut hoặc phần mềm dựng của bạn để ghép với cảnh quay thực tế.
 

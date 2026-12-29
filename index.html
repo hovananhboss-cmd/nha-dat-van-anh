@@ -396,11 +396,11 @@
       </div>
       <div class="preview-empty" id="previewEmpty"><b id="previewEmptyTitle">Chưa có video để xem</b><span id="previewEmptyText">Nhập vị trí ở bước 1, hoặc bấm “Xem demo” để xem thử.</span></div>
     </div>
-    <div class="player">
+    <div class="player" id="player">
       <button id="btnPlay" class="primary" aria-label="Phát hoặc tạm dừng xem trước" title="Phát / tạm dừng"></button>
       <input type="range" id="scrub" aria-label="Tua video" min="0" max="1000" value="0">
       <span id="timeText">0:00 / 0:00</span>
-      <button class="ghost" type="button" id="previewFullscreen" aria-label="Mở khung xem trước toàn màn hình" title="Toàn màn hình" data-icon="expand"></button>
+      <button class="ghost" type="button" id="previewFullscreen" aria-label="Xem video toàn màn hình" title="Toàn màn hình (F)" data-icon="expand"><span>Toàn màn hình</span></button>
     </div>
     <div class="preview-foot">
       <div class="preview-edit" role="group" aria-label="Chỉnh nhanh trên bản đồ"><button type="button" data-edit="center" data-icon="pin">Đặt ghim</button><button type="button" data-edit="plot" data-icon="plot">Vẽ ranh</button><button type="button" id="previewBuild" data-icon="refresh">Dựng lại</button></div>

@@ -22,6 +22,7 @@ Trong VS Code: `Terminal → Run Task → Chạy Studio Vị Trí`, hoặc exten
 | `index.html`, `css/app.css` | Giao diện **4 bước**: Vị trí → Tiện ích → Nội dung (tab Thông tin / Phong cách / Âm thanh) → Xuất. Trong HTML vẫn là 6 khối `#step1`…`#step6`: 3–5 nằm trong bước Nội dung, 6 là Xuất |
 | `js/app.js` | Trạng thái `state`, lưu localStorage (khoá `va-studio-v1`, dữ liệu hiện ở phiên bản `v: 6`: thêm `o_timing` – cách tính số phút, và `renamed` cho tiện ích đã sửa tên), kiểm tra & mở dự án JSON (`prepareProject`), dựng & xem trước, gọi AI/OCR, gọi xuất |
 | `js/studio-ui.js` | Lớp giao diện wizard: chuyển bước, tab, thẻ chọn phong cách/nhạc, chỉnh nhanh, khung cắt ảnh OCR |
+| `js/viewer.js` | Xem toàn màn hình: phủ kín cửa sổ bằng lớp `is-viewing` (chạy cả trên iPhone), thêm Fullscreen API nếu có; tự ẩn thanh điều khiển, phím F / Esc / cách / ← → |
 | `js/admin-settings.js` | Cửa sổ ⚙ Cài đặt: chọn cổng/model AI, nhập và xoá khoá API |
 | `js/ai-client.js` | Gọi AI tuỳ chọn: danh mục cổng/model `AI_GATEWAYS`, `AI_MODEL_CATALOG` (Motapis: viết kịch bản; Kie: viết, đọc ảnh, giọng nam/nữ), hạn chờ, huỷ |
 | `js/corners-ocr.js` | Cắt ảnh bảng toạ độ tại máy rồi đọc bằng AI, kiểm tra kết quả trả về |

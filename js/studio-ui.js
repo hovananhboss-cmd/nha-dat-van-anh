@@ -352,11 +352,6 @@ function bindPreviewActions() {
     if (typeof api.buildPreview === 'function') return api.buildPreview();
     $('btnBuild')?.click();
   });
-  $('previewFullscreen')?.addEventListener('click', () => {
-    const target = $('stageWrap');
-    if (!target?.requestFullscreen) return notify('Trình duyệt này chưa hỗ trợ toàn màn hình.', true);
-    target.requestFullscreen().catch(() => notify('Không thể mở chế độ toàn màn hình.', true));
-  });
   for (const button of document.querySelectorAll('[data-edit]')) button.addEventListener('click', () => {
     updateStep(1);
     api.setEditMode?.(button.dataset.edit);

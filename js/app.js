@@ -21,6 +21,7 @@ import { createDemoProject } from './demo.js';
 import { extractCornerRows, cropCornerImage } from './corners-ocr.js';
 import { initStudioUI, syncStudioUI, syncAiModelChoices, updateStep } from './studio-ui.js';
 import { initAdminSettings, openAdminSettings } from './admin-settings.js';
+import { initViewer, isViewing } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
 const STAGE_SIZES = { '9:16': [540, 960], '16:9': [960, 540], '1:1': [720, 720] };
@@ -1072,7 +1073,7 @@ function fitPreview() {
   if (renderingOutput) return;
   const [cw, ch] = stageSize();
   const wrap = $('stageWrap');
-  const fills = window.innerWidth > 900 || document.fullscreenElement === wrap; // CSS đã cho chiều cao
+  const fills = window.innerWidth > 900 || isViewing(); // CSS đã cho chiều cao
   wrap.style.height = '';
   const ww = wrap.clientWidth;
   const maxH = fills ? wrap.clientHeight : window.innerHeight * 0.42;
@@ -1348,6 +1349,23 @@ function stopPreview() {
   playing = false;
   $('btnPlay').classList.toggle('is-playing', false);
   if (audioSrc) { audioSrc.onended = null; audioSrc.stop(); audioSrc.disconnect(); audioSrc = null; }
+}
+
+/** Lý do chưa mở được chế độ toàn màn hình ('' là mở được). */
+function viewerBlocked() {
+  if (renderingOutput) return 'Đang xuất video. Hãy chờ xong rồi mở toàn màn hình.';
+  return activeTimeline() || state.center ? '' : 'Chưa có video để xem. Nhập vị trí hoặc bấm “Xem demo” trước.';
+}
+
+/** Tua tới/lui vài giây, đang phát thì phát tiếp. */
+function seekBy(seconds) {
+  const current = activeTimeline();
+  if (!current) return;
+  const resume = playing;
+  stopPreview();
+  playT = Math.max(0, Math.min(current.duration, playT + seconds));
+  renderPreview(playT);
+  if (resume && playT < current.duration) startPreview();
 }
 
 function stopDemo() {
@@ -1989,6 +2007,7 @@ async function main() {
   fitPreview();
   await stage.init(val('o_style'), state.center || [106.7009, 10.7769]);
   initStudioUI({ getState: () => state, getTimeline: activeTimeline, isDemoActive: () => demoActive, isMusicPreviewing: () => !!musicPreviewSrc, buildPreview: buildAndPlay, exportVideo: doExport, setEditMode, fitPreview, fitEditor: () => editor.resize(), openApiSettings: openAdminSettings, toast });
+  initViewer({ fit: fitPreview, seekBy, blockedReason: viewerBlocked, isLandscape: () => stageSize()[0] > stageSize()[1], notify: toast });
   fitPreview();
   editor.once('load', () => afterRestore());
   if (editor.loaded()) afterRestore();
