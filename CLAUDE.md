@@ -4,6 +4,7 @@ Web app tĩnh (HTML + JS thuần, **không có bước build**) tạo video gi�
 và tiện ích xung quanh cho video review bất động sản. Video được dựng và xuất MP4 **ngay trong trình duyệt**.
 
 - Bản chạy thật: https://hovananhboss-cmd.github.io/nha-dat-van-anh/ (GitHub Pages, tự đăng khi push lên `main`)
+- Bản cho khách dùng: https://studio.nhadatgiare.net/ (Hostinger, thư mục `public_html/studio-app`, **không tự cập nhật**: gom `index.html`, `css/`, `js/` rồi gắn `?v=` như `pages.yml`, chép đè lên, giữ `.htaccess` riêng của thư mục đó). Không đổi thư mục thành `studio` vì trùng trang giới thiệu nhadatgiare.net/studio
 - Người dùng là môi giới BĐS, giao tiếp **tiếng Việt**. Giao diện, chú thích code, commit message đều viết tiếng Việt.
 
 ## Chạy trên máy
@@ -58,7 +59,7 @@ Thư viện tải từ CDN, **ghim phiên bản cố định**: maplibre-gl 4.7.
 ## Thứ tự cảnh trong video
 intro (tên khu vực có sẵn từ khung đầu để làm ảnh bìa, trôi nhẹ rồi lao xuống; chữ khối tên phường/tỉnh – `o_place`, `f_place`, tan trước khi lô đất hiện rõ) → zoomlot (nhìn thẳng, lô đất phát sáng, kích thước cạnh kiểu bản vẽ, diện tích lớn)
 → plot (flycam 1 vòng 360°, tường sáng quanh lô; thẻ giá/thông tin khi tắt Video sạch, đặt lệch để không che lô) → road (nối tới đường chính) → iso (vùng 5–10–15 phút, tuỳ chọn)
-→ scan (radar theo bán kính) → poi × N (dẫn đường từng tiện ích) → overview → region × N + region-all (kết nối vùng) → infra (hạ tầng) → media (ảnh/video) → outro (Video sạch: diện tích + địa danh; ngược lại: thẻ liên hệ).
+→ scan (radar theo bán kính) → poi × N (dẫn đường từng tiện ích) → overview → region × N + region-all (kết nối vùng) → infra (hạ tầng) → media (ảnh/video) → outro (Video sạch: diện tích + địa danh; ngược lại: thẻ liên hệ; cuối cảnh có dòng "Tạo bằng nhadatgiare.net" – `o_madeWith`, bật sẵn, người dùng tắt được).
 Độ tối của nền vệ tinh theo từng cảnh nằm ở bảng `GRADE` đầu `js/scenes.js`; zoom sát lô bị chặn theo mức ảnh nét nhất (`tileZoom`).
 Khi chọn chế độ "Quét radar (nhanh)" (`o_mode = radar`), một cảnh `radar` thay cho scan + poi × N.
 

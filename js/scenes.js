@@ -609,6 +609,7 @@ export function buildTimeline(S) {
         drawClosing(ctx, E, ease.out(seg(p, 0.35, 0.6)));
       }
       else drawOutro(ctx, E, ease.out(seg(p, 0.1, 0.35)));
+      if (S.opts.madeWith) drawMadeWith(ctx, E, ease.out(seg(p, 0.5, 0.7)));
     },
   });
 
@@ -1193,12 +1194,23 @@ export function buildTimeline(S) {
     ctx.save();
     ctx.globalAlpha = a;
     scrim(ctx, E, E.H * 0.5, E.H, 0.86);
-    let y = E.H * (landscape ? 0.8 : 0.74) + (1 - a) * 40 * u;
+    // Khung ngang thấp: nâng cả khối lên để chừa chỗ cho dòng ghi công của trang.
+    let y = E.H * (landscape ? 0.8 : 0.74) + (1 - a) * 40 * u - (landscape && S.opts.madeWith ? 40 * u : 0);
     if (areaText) { shadow(ctx, 30 * u, 'rgba(2,6,16,.8)', 10 * u); textLine(ctx, areaText, cx, y, { size: 150 * u * Math.min(1, look.titleScale), weight: 800, role: 'number', metalInk: theme, align: 'center', max }); noShadow(ctx); y += 78 * u; }
     if (unit) { textLine(ctx, unit, cx, y, { size: 54 * u * Math.min(1, look.titleScale), weight: 700, role: 'title', color: '#ffffff', align: 'center', max }); y += 48 * u; }
     if (province) textLine(ctx, province, cx, y, { size: 30 * u, weight: 500, color: 'rgba(219,230,247,.92)', align: 'center', max, spacing: 2 * u });
     const w = 150 * u * a, ry = y + 30 * u;
     ctx.fillStyle = theme; ctx.fillRect(cx - w, ry, w * 2, 3 * u);
+    ctx.restore();
+  }
+
+  function drawMadeWith(ctx, E, a) {
+    if (a <= 0) return;
+    const u = E.u;
+    ctx.save();
+    ctx.globalAlpha = a;
+    shadow(ctx, 12 * u, 'rgba(2,6,16,.9)', 2 * u);
+    textLine(ctx, 'Tạo bằng nhadatgiare.net', E.W / 2, E.H - (E.H > E.W * 1.2 ? 150 : 44) * u, { size: 28 * u, weight: 600, color: 'rgba(255,255,255,.92)', align: 'center', max: E.W * 0.8 });
     ctx.restore();
   }
 
@@ -1238,7 +1250,8 @@ export function buildTimeline(S) {
     if (sub && !clean && (narration.size || scene.name !== 'outro')) {
       font(ctx, 38 * u, 700);
       const lines = wrap(ctx, sub.text, E.W * 0.84, 3), lh = 52 * u;
-      const y0 = E.H * L.subY - (lines.length * lh) / 2;
+      const lift = S.opts.madeWith && scene.name === 'outro' && E.H <= E.W * 1.2 ? 60 * u : 0; // chừa chỗ cho dòng ghi công
+      const y0 = E.H * L.subY - (lines.length * lh) / 2 - lift;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.lineJoin = 'round';

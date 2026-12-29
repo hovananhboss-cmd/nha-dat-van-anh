@@ -622,3 +622,21 @@ test('Tên khu vực hiện lớn ở cảnh mở đầu cả khi bật Video s�
     assert.ok(!c.texts.includes('THUẬN GIAO'));
   }
 });
+
+test('Dòng ghi công của trang chỉ hiện ở cảnh cuối khi được bật, không đè chữ khác ở mọi khung hình', async () => {
+  const { buildTimeline } = await modules, line = 'Tạo bằng nhadatgiare.net';
+  for (const aspect of ASPECTS) for (const clean of [true, false]) for (const madeWith of [true, false]) {
+    const S = { ...fixture({ ...(await modules) }, { aspect, clean }), place: 'Phường Thuận Giao, TP. Hồ Chí Minh' };
+    S.opts.madeWith = madeWith;
+    const timeline = buildTimeline(S), id = [aspect, clean, madeWith].join();
+    for (const s of timeline.scenes) {
+      const t = s.start + s.dur * 0.8, c = renderContext();
+      timeline.applyMap(t); timeline.drawOverlay(c.ctx, aspect[0], aspect[1], t);
+      assert.equal(c.texts.includes(line), madeWith && s.name === 'outro', id + ' ' + s.name);
+      if (s.name !== 'outro' || !madeWith) continue;
+      const rows = c.commands.filter(([name]) => name === 'fillText');
+      const y = rows.find(([, text]) => text === line)[3];
+      for (const [, text, , other] of rows) if (text !== line && Number.isFinite(other)) assert.ok(Math.abs(other - y) > 20, id + ': ' + text);
+    }
+  }
+});

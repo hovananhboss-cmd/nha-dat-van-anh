@@ -285,6 +285,18 @@ test('Quét điền tên khu vực nhưng giữ chữ người dùng tự gõ; t
   assert.equal(builds.at(-1).place, '');
 });
 
+test('Tắt dòng ghi công cuối video thì video và bản lưu đều nhớ', async () => {
+  const { app, element, builds } = harness();
+  app.state.center = [106, 10]; app.state.pois = [point('p')]; app.state.selected = ['p'];
+  element('o_madeWith').checked = true;
+  await app.ensureBuilt();
+  assert.equal(builds.at(-1).opts.madeWith, true);
+  element('o_madeWith').checked = false; app.markDirty();
+  await app.ensureBuilt();
+  assert.equal(builds.at(-1).opts.madeWith, false);
+  assert.equal(app.snapshot().fields.o_madeWith, false);
+});
+
 test('ensureBuilt dùng chung promise và dựng lại snapshot mới khi đổi trong await route', async () => {
   const wait = deferred();
   let routes = 0;

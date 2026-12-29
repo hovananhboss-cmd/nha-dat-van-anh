@@ -32,7 +32,7 @@ const OUT = {
 };
 const MAX_POI = 10;
 const STORE = 'va-studio-v1';
-const FIELDS = ['f_tag', 'f_price', 'f_title', 'f_address', 'f_area', 'f_size', 'f_rooms', 'f_direction', 'f_legal', 'f_extra', 'f_agent', 'f_phone', 'f_place', 'o_place',
+const FIELDS = ['f_tag', 'f_price', 'f_title', 'f_address', 'f_area', 'f_size', 'f_rooms', 'f_direction', 'f_legal', 'f_extra', 'f_agent', 'f_phone', 'f_place', 'o_place', 'o_madeWith',
   'o_aspect', 'o_style', 'o_mode', 'o_orbit', 'o_block', 'o_clean', 'o_pace', 'o_theme', 'o_preset', 'o_videoLook', 'o_dims', 'o_subs', 'selRadius', 'chkIso', 'selIsoMode', 'o_timing', 'inSpeed', 'selTone', 'inScript', 'musicVol', 'musicTrack', 'aiGender', 'aiSpeed', 'o_autoReadCorners', 'o_bgm', 'o_sfx', 'selRes', 'selProvince', 'inLon0', 'inCorners'];
 const USUAL_SPEED = { motor_scooter: '30', auto: '30', bicycle: '15', pedestrian: '5' };
 const NEW_FIELD_DEFAULTS = { o_videoLook: 'signature', musicTrack: 'studio', aiGender: 'female', aiSpeed: '1', o_autoReadCorners: true };
@@ -1246,7 +1246,7 @@ async function buildRevision(current) {
     plotEdges,
     opts: {
       theme: fields.o_theme, videoLook: fields.o_videoLook, mono: !!PRESETS[fields.o_preset]?.mono, pace: +fields.o_pace, mode, speedKmh: fields.o_timing === 'speed' ? +fields.inSpeed || 30 : null,
-      showDims: fields.o_dims, subtitles: fields.o_subs, radius: +fields.selRadius, isoLabel, voiceDelay: 0.5, orbit: +fields.o_orbit, clean: fields.o_clean,
+      showDims: fields.o_dims, subtitles: fields.o_subs, radius: +fields.selRadius, isoLabel, voiceDelay: 0.5, orbit: +fields.o_orbit, clean: fields.o_clean, madeWith: fields.o_madeWith,
     },
   };
   let nextTimeline = buildTimeline(timelineInput);
