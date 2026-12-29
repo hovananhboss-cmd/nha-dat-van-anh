@@ -459,14 +459,25 @@ test('musicTrack chuyển đúng bài; nhạc tải lên ưu tiên và narration
     assert.equal(background.loop, true);
     assert.equal(background.time, 0);
     if (uploaded) assert.equal(background.buffer, music);
-    const expected = 0.4 * (narration.length ? 0.55 : 1) * (uploaded ? 1 : 2.5);
-    assert.equal(background.gain.events[1].value, expected);
+    const full = 0.4 * (uploaded ? 1 : 2.5);
+    assert.ok(Math.abs(background.gain.at(2) - full) < 1e-9, 'Ngoài lời đọc nhạc giữ đủ mức');
     assert.equal(h.log.effects[0].scenes, scenes);
     assert.equal(h.log.effects[0].gain.gain.value, narration.length ? 0.6 : 0.9);
   }
   const h = mixHarness();
   await h.mixAudio({ duration: 0.1, bgm: true });
   assert.deepEqual(h.log.loops, [[48000, 'studio']]);
+});
+
+test('Nhạc tự hạ còn 40% khi có lời đọc, lên lại sau lời và không phập phồng giữa hai câu gần nhau', async () => {
+  const h = mixHarness();
+  await h.mixAudio({ duration: 12, music: audioBuffer(0.1, 0.01), musicVolume: 0.5, narration: [
+    { buffer: audioBuffer(0.2, 1), start: 2 }, { buffer: audioBuffer(0.2, 1), start: 3.8 }, { buffer: audioBuffer(0.2, 1), start: 8 },
+  ] });
+  const { gain } = h.log.contexts[0].sources[0];
+  for (const [time, expected] of [[1.5, 0.5], [2, 0.2], [2.9, 0.2], [3.4, 0.2], [4.7, 0.2], [5.4, 0.5], [7, 0.5], [8.5, 0.2], [9.6, 0.5], [12, 0]]) {
+    assert.ok(Math.abs(gain.at(time) - expected) < 1e-9, `Mức nhạc tại ${time}s là ${gain.at(time)}, cần ${expected}`);
+  }
 });
 
 test('Fade nhạc ngắn vẫn tăng rồi giảm trong duration, kể cả video một mẫu', async () => {

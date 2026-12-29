@@ -1,19 +1,25 @@
 import {
   parseLatLng, isShortGoogleLink, parseCornerRows, vn2000ToWgs84, autoMeridian, parseLon0, fmtMeridian, MERIDIANS,
-  isSelfIntersecting, sortAroundCentroid, edgeLengths, PROVINCES, polygonArea, fmtArea, fmtDist, circlePolygon, centroid, haversine, bboxOf, nearestOnLine,
+  isSelfIntersecting, sortAroundCentroid, edgeLengths, PROVINCES, polygonArea, fmtArea, fmtDist, circlePolygon, centroid, haversine, bboxOf, poiDistance, tripMinutes,
+  feature, collection, polygonFC,
 } from './geo.js';
 import { LANDMARKS, INFRA_LIST, infraNearest } from './regional.js';
-import { CATS, fetchSurroundings, fetchRoute, fetchIsochrones, geocode, unshortenMapsLink } from './data.js';
+import { CATS, unclearName } from './categories.js';
+import { fetchSurroundings, geocode, fetchPlaceName, unshortenMapsLink } from './data.js';
 import { Stage, MAP_STYLES, styleFor } from './stage.js';
+import { fetchRoute, connectRoad, tripTimes, fetchIsochrones, edgeOf, TRAVEL_MODES } from './routing.js';
+import { shortlist, pickPois, reviewProject } from './advisor.js';
+import { pickImagery, registerCloudless } from './imagery.js';
+import { iconSvg } from './icons.js';
 import { buildTimeline } from './scenes.js';
-import { exportVideo, mixAudio, canExport } from './exporter.js';
+import { exportVideo, mixAudio, levelAudio, canExport } from './exporter.js';
 import { generateScript, generateSceneScript, TONES } from './script.js';
 import { generateAiSceneScript, synthesizeSceneVoice } from './ai-client.js';
-import { musicLoop, MUSIC_TRACKS } from './sound.js';
-import { VIDEO_LOOKS } from './video-looks.js';
+import { musicLoop } from './sound.js';
+import { VIDEO_LOOKS, lookFonts } from './video-looks.js';
 import { createDemoProject } from './demo.js';
 import { extractCornerRows, cropCornerImage } from './corners-ocr.js';
-import { initStudioUI, syncStudioUI, syncAiModelChoices } from './studio-ui.js';
+import { initStudioUI, syncStudioUI, syncAiModelChoices, updateStep } from './studio-ui.js';
 import { initAdminSettings, openAdminSettings } from './admin-settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,8 +31,9 @@ const OUT = {
 };
 const MAX_POI = 10;
 const STORE = 'va-studio-v1';
-const FIELDS = ['f_tag', 'f_price', 'f_title', 'f_address', 'f_area', 'f_size', 'f_rooms', 'f_direction', 'f_legal', 'f_extra', 'f_agent', 'f_phone',
-  'o_aspect', 'o_style', 'o_mode', 'o_orbit', 'o_block', 'o_clean', 'o_pace', 'o_theme', 'o_preset', 'o_videoLook', 'o_dims', 'o_subs', 'selRadius', 'chkIso', 'selIsoMode', 'inSpeed', 'selTone', 'inScript', 'musicVol', 'musicTrack', 'aiGender', 'aiSpeed', 'o_autoReadCorners', 'o_bgm', 'o_sfx', 'selRes', 'selProvince', 'inLon0', 'inCorners'];
+const FIELDS = ['f_tag', 'f_price', 'f_title', 'f_address', 'f_area', 'f_size', 'f_rooms', 'f_direction', 'f_legal', 'f_extra', 'f_agent', 'f_phone', 'f_place', 'o_place',
+  'o_aspect', 'o_style', 'o_mode', 'o_orbit', 'o_block', 'o_clean', 'o_pace', 'o_theme', 'o_preset', 'o_videoLook', 'o_dims', 'o_subs', 'selRadius', 'chkIso', 'selIsoMode', 'o_timing', 'inSpeed', 'selTone', 'inScript', 'musicVol', 'musicTrack', 'aiGender', 'aiSpeed', 'o_autoReadCorners', 'o_bgm', 'o_sfx', 'selRes', 'selProvince', 'inLon0', 'inCorners'];
+const USUAL_SPEED = { motor_scooter: '30', auto: '30', bicycle: '15', pedestrian: '5' };
 const NEW_FIELD_DEFAULTS = { o_videoLook: 'signature', musicTrack: 'studio', aiGender: 'female', aiSpeed: '1', o_autoReadCorners: true };
 const SCENE_KEY = /^(intro|zoomlot|plot|road|iso|scan|radar|poi|overview|region|region-all|infra|media|outro):(?:0|[1-9]\d*)$/;
 
@@ -84,8 +91,8 @@ const markDirty = ({ keepMusicPreview = false } = {}) => {
     center: state.center, plot: state.plot, selected: state.selected.map(getPoi),
     roads: state.roadSel, minor: state.roadMinor, landmarks: state.lmSel, infra: state.infraSel,
     media: state.media.map((m) => m.url), info: info(),
-    fields: ['o_mode', 'chkIso', 'selIsoMode', 'selRadius', 'inSpeed'].map(val),
-  }, (key, value) => ['route', 'routeFrom', 'connector'].includes(key) ? undefined : value);
+    fields: ['o_mode', 'chkIso', 'selIsoMode', 'selRadius', 'o_timing', 'inSpeed'].map(val),
+  }, (key, value) => ['route', 'routeFrom', 'trip', 'connector'].includes(key) ? undefined : value);
   if (narrationContextKey && narrationContextKey !== contextKey && state.narration.some((row) => row.buffer)) {
     clearSceneAudio();
     setAiStatus('Nội dung dự án đã đổi. Hãy kiểm tra kịch bản và tạo lại giọng đọc theo cảnh.');
@@ -101,6 +108,8 @@ const markDirty = ({ keepMusicPreview = false } = {}) => {
 };
 const allPois = () => state.pois.concat(state.custom);
 const getPoi = (id) => allPois().find((p) => p.id === id);
+const selectedPois = () => state.selected.map(getPoi).filter(Boolean).sort((a, b) => a.dist - b.dist);
+const tripSpeed = () => (val('o_timing') === 'speed' ? +val('inSpeed') || 30 : null); // null = số phút theo thời gian thật của tuyến
 const origin = () => (state.plot.length >= 3 ? centroid(state.plot) : state.center);
 
 function info() {
@@ -133,14 +142,14 @@ function snapshot() {
   const pois = priority.concat(state.pois.filter((p) => !selected.has(p.id))).slice(0, 500).map(stripRoute);
   const storedIds = new Set(pois.concat(state.custom).map((p) => p.id));
   return {
-    v: 4,
+    v: 6,
     center: state.center, plot: state.plot, pois, custom: state.custom.map(stripRoute),
     selected: state.selected.filter((id) => storedIds.has(id)), roads: state.roads.filter((r) => state.roadSel.includes(r.name) || state.roadMinor.includes(r.name)).map(({ connector, ...r }) => r), roadSel: state.roadSel, roadMinor: state.roadMinor, plotAreaExact: state.plotAreaExact || 0, plotEdgesExact: state.plotEdgesExact || null,
     lmSel: state.lmSel, lmCustom: state.lmCustom.map(stripRoute), infraSel: state.infraSel, fields: f,
     narration: state.narration.map(({ sceneKey, text }) => ({ sceneKey, text })),
   };
 }
-function stripRoute(p) { const { route, routeFrom, ...rest } = p; return rest; }
+function stripRoute(p) { const { route, routeFrom, trip, ...rest } = p; return rest; }
 function reportStorageError(error) {
   console.error('Không truy cập được bộ nhớ dự án:', error);
   if (!storageErrorShown) toast('Không thể lưu/đọc dự án trong trình duyệt. Hãy lưu file dự án để tránh mất dữ liệu.', true, 8000);
@@ -149,22 +158,23 @@ function reportStorageError(error) {
 function save() {
   let saved = false;
   try { localStorage.setItem(STORE, JSON.stringify(snapshot())); storageErrorShown = false; saved = true; } catch (e) { reportStorageError(e); }
-  syncStudioUI();
+  syncStudioUI(); renderReview();
   prefetchRoutes();
   return saved;
 }
 
-// Tính sẵn đường đi trong lúc người dùng chọn -> bấm "Dựng & xem trước" không phải chờ OSRM
+const FAR_TRIP = { mode: 'auto', alternates: 0 }; // kết nối vùng: đi xa bằng ô tô
+// Tính sẵn đường đi trong lúc người dùng chọn -> bấm "Dựng & xem trước" không phải chờ
 function prefetchRoutes() {
   clearTimeout(prefetchRoutes._t);
   prefetchRoutes._t = setTimeout(async () => {
     if (!state.center || val('o_mode') !== 'flyover') return;
-    const o = origin();
+    const o = origin(), mode = val('selIsoMode');
     try {
       await Promise.all([
-        ...state.selected.map(getPoi).filter(Boolean),
-        ...allLandmarks().filter((x) => state.lmSel.includes(x.id) && haversine(o, x.lngLat) <= LM_MAX_KM * 1000),
-      ].map((p) => fetchRoute(o, p.lngLat)));
+        ...state.selected.map(getPoi).filter(Boolean).map((p) => fetchRoute(o, p.lngLat, { mode, area: p.area })),
+        ...allLandmarks().filter((x) => state.lmSel.includes(x.id) && haversine(o, x.lngLat) <= LM_MAX_KM * 1000).map((l) => fetchRoute(o, l.lngLat, FAR_TRIP)),
+      ]);
     } catch (e) { toast('Không tính sẵn được đường đi: ' + e.message, true); }
   }, 1500);
 }
@@ -189,12 +199,15 @@ function prepareProject(data) {
   };
   object(data, 'gốc');
   const version = data.v === undefined ? 1 : data.v;
-  if (![1, 2, 3, 4].includes(version)) fail('v');
+  if (![1, 2, 3, 4, 5, 6].includes(version)) fail('v');
   const point = (p, path, landmark = false) => {
     object(p, path);
     const next = { id: text(p.id, path + '.id'), name: text(p.name, path + '.name'), lngLat: coordinate(p.lngLat, path + '.lngLat') };
-    if (p.custom !== undefined && typeof p.custom !== 'boolean') fail(path + '.custom');
-    if (p.custom !== undefined) next.custom = p.custom;
+    for (const flag of ['custom', 'renamed']) {
+      if (p[flag] === undefined) continue;
+      if (typeof p[flag] !== 'boolean') fail(`${path}.${flag}`);
+      next[flag] = p[flag];
+    }
     if (landmark) {
       next.short = p.short === undefined ? next.name : text(p.short, path + '.short');
       next.icon = p.icon === undefined ? '📍' : text(p.icon, path + '.icon');
@@ -202,6 +215,10 @@ function prepareProject(data) {
       if (!Object.hasOwn(CATS, p.cat)) fail(path + '.cat');
       next.cat = p.cat;
       next.dist = p.dist === undefined ? 0 : number(p.dist, path + '.dist');
+      if (p.area !== undefined) next.area = array(p.area, path + '.area').map((ring, i) => {
+        if (array(ring, `${path}.area[${i}]`).length < 4) fail(`${path}.area[${i}]`);
+        return ring.map((q, k) => coordinate(q, `${path}.area[${i}][${k}]`));
+      });
     }
     return next;
   };
@@ -270,6 +287,10 @@ function prepareProject(data) {
     if (same(next.infraSel, INFRA_LIST.map((x) => x.id))) next.infraSel = [];
   }
   if (version < 4) Object.assign(fields, NEW_FIELD_DEFAULTS);
+  // v5: đồ hoạ ánh kim – màu đỏ mặc định cũ đổi sang màu của phong cách đang chọn, màu người dùng tự chọn giữ nguyên
+  if (version < 5 && fields.o_theme.toLowerCase() === '#e11d48') fields.o_theme = VIDEO_LOOKS[fields.o_videoLook].theme;
+  // v6: số phút tính sát thực tế; ai đã tự đặt tốc độ riêng thì giữ cách tính đó
+  if (version < 6) fields.o_timing = Object.values(USUAL_SPEED).includes(String(fields.inSpeed)) ? 'real' : 'speed';
   return { next, fields };
 }
 
@@ -304,7 +325,7 @@ function initEditor() {
   editor.on('click', onEditorClick);
   const el = document.createElement('div');
   el.className = 'va-center-pin';
-  el.textContent = '📍';
+  el.setAttribute('role', 'img'); el.setAttribute('aria-label', 'Ghim vị trí lô đất');
   centerMarker = new maplibregl.Marker({ element: el, draggable: true, anchor: 'bottom' });
   centerMarker.on('dragend', () => { const ll = centerMarker.getLngLat(); setCenter([ll.lng, ll.lat], false); });
   if (state.center) centerMarker.setLngLat(state.center).addTo(editor);
@@ -315,29 +336,20 @@ function addEditorLayers() {
   m.addSource('e-plot', { type: 'geojson', data: plotFC() });
   m.addSource('e-corners', { type: 'geojson', data: cornersFC() });
   m.addSource('e-radius', { type: 'geojson', data: radiusFC() });
-  m.addSource('e-preview', { type: 'geojson', data: { type: 'FeatureCollection', features: cornerResult ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...cornerResult, cornerResult[0]]] } }] : [] } });
-  m.addLayer({ id: 'e-radius', type: 'line', source: 'e-radius', paint: { 'line-color': '#e11d48', 'line-width': 1.5, 'line-dasharray': [3, 2], 'line-opacity': 0.7 } });
-  m.addLayer({ id: 'e-plot-fill', type: 'fill', source: 'e-plot', paint: { 'fill-color': '#e11d48', 'fill-opacity': 0.3 } });
-  m.addLayer({ id: 'e-plot-line', type: 'line', source: 'e-plot', paint: { 'line-color': '#e11d48', 'line-width': 2.5 } });
+  m.addSource('e-preview', { type: 'geojson', data: polygonFC(cornerResult) });
+  m.addLayer({ id: 'e-radius', type: 'line', source: 'e-radius', paint: { 'line-color': '#c0760c', 'line-width': 1.5, 'line-dasharray': [3, 2], 'line-opacity': 0.7 } });
+  m.addLayer({ id: 'e-plot-fill', type: 'fill', source: 'e-plot', paint: { 'fill-color': '#c0760c', 'fill-opacity': 0.3 } });
+  m.addLayer({ id: 'e-plot-line', type: 'line', source: 'e-plot', paint: { 'line-color': '#c0760c', 'line-width': 2.5 } });
   m.addLayer({ id: 'e-preview-fill', type: 'fill', source: 'e-preview', paint: { 'fill-color': '#f59e0b', 'fill-opacity': 0.25 } });
   m.addLayer({ id: 'e-preview-line', type: 'line', source: 'e-preview', paint: { 'line-color': '#d97706', 'line-width': 3, 'line-dasharray': [2, 1.5] } });
-  m.addLayer({ id: 'e-corners', type: 'circle', source: 'e-corners', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#e11d48', 'circle-stroke-width': 2 } });
+  m.addLayer({ id: 'e-corners', type: 'circle', source: 'e-corners', paint: { 'circle-radius': 5, 'circle-color': '#fff', 'circle-stroke-color': '#c0760c', 'circle-stroke-width': 2 } });
 }
 
 function plotFC() {
-  const p = state.plot;
-  if (p.length < 2) return { type: 'FeatureCollection', features: [] };
-  const geom = p.length >= 3 ? { type: 'Polygon', coordinates: [[...p, p[0]]] } : { type: 'LineString', coordinates: p };
-  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: geom }] };
+  return state.plot.length === 2 ? collection([feature('LineString', state.plot)]) : polygonFC(state.plot);
 }
-function cornersFC() {
-  return { type: 'FeatureCollection', features: state.plot.map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } })) };
-}
-function radiusFC() {
-  if (!state.center) return { type: 'FeatureCollection', features: [] };
-  const r = +val('selRadius');
-  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: circlePolygon(state.center, r) } }] };
-}
+const cornersFC = () => collection(state.plot.map((c) => feature('Point', c)));
+const radiusFC = () => collection(state.center ? [feature('LineString', circlePolygon(state.center, +val('selRadius')))] : []);
 function refreshEditor() {
   if (!editor || !editor.getSource('e-plot')) return;
   editor.getSource('e-plot').setData(plotFC());
@@ -354,7 +366,7 @@ function refreshPoiMarkers() {
     const el = document.createElement('div');
     el.className = 'va-poi-pin';
     el.style.background = CATS[p.cat].color;
-    el.textContent = CATS[p.cat].icon;
+    el.innerHTML = iconSvg(CATS[p.cat].icon);
     el.title = p.name;
     return new maplibregl.Marker({ element: el }).setLngLat(p.lngLat).addTo(editor);
   });
@@ -383,10 +395,11 @@ function onEditorClick(e) {
   }
 }
 
-function afterPlotChange() {
-  state.plotAreaExact = 0;
-  state.plotEdgesExact = null;
-  for (const p of allPois()) p.route = null;
+// exact: diện tích và cạnh tính từ X,Y của sổ; ranh vẽ tay thì tự đo
+function afterPlotChange(exact = {}) {
+  state.plotAreaExact = exact.area || 0;
+  state.plotEdgesExact = exact.edges || null;
+  for (const p of allPois()) p.route = p.trip = null;
   refreshEditor();
   markDirty(); save();
 }
@@ -397,11 +410,13 @@ function showCenter(ll) {
 }
 
 function setCenter(ll, fly = true) {
+  // Dời xa thì tên khu vực cũ không còn đúng; lần quét sau sẽ tra lại.
+  if (state.center && haversine(state.center, ll) > 300) $('f_place').value = '';
   state.center = ll;
   showCenter(ll);
   centerMarker.setLngLat(ll).addTo(editor);
   if (fly) editor.flyTo({ center: ll, zoom: 17.5 });
-  for (const p of allPois()) { p.dist = haversine(ll, p.lngLat); p.route = null; }
+  for (const p of allPois()) { p.dist = poiDistance(ll, p); p.route = p.trip = null; }
   state.iso = null;
   refreshEditor();
   renderPoiList();
@@ -413,7 +428,7 @@ function setEditMode(m) {
   editMode = m;
   for (const b of $('editMode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.mode === m);
   $('modeHint').textContent = {
-    center: 'Chạm lên bản đồ (hoặc kéo ghim 📍) để đặt vị trí chính xác.',
+    center: 'Chạm lên bản đồ (hoặc kéo ghim đỏ) để đặt vị trí chính xác.',
     plot: 'Chạm lần lượt vào từng góc của lô đất (theo chiều kim đồng hồ). Nên chuyển sang “Vệ tinh” và phóng to để vẽ chuẩn.',
     poi: 'Chạm vào vị trí tiện ích còn thiếu để thêm (trường, chợ, KCN…).',
   }[m];
@@ -423,17 +438,18 @@ function setEditMode(m) {
 // ---------- tiện ích ----------
 // Bộ màu đồng bộ: mono = mọi tiện ích dùng màu chủ đạo (phân biệt bằng biểu tượng)
 const PRESETS = { gold: { theme: '#d4af37', mono: true }, modern: { theme: '#2563eb', mono: true }, neon: { theme: '#22d3ee', mono: false } };
-const PRIORITY = ['school', 'hospital', 'market', 'admin', 'industrial', 'supermarket', 'mall', 'park', 'university', 'kinder', 'transport', 'pharmacy', 'bank', 'sports', 'entertain', 'clinic', 'worship', 'fuel', 'post', 'police', 'convenience', 'hotel', 'food'];
+// Hỏi thời gian đi thật tới các điểm gần nhất từng loại (một yêu cầu) để gợi ý và ghi trong danh sách
+async function loadTrips() {
+  const project = projectRevision, o = origin(), mode = val('selIsoMode');
+  const list = [...new Set([...shortlist(state.pois), ...selectedPois()])];
+  const times = await tripTimes(o, list, { mode });
+  if (project !== projectRevision || mode !== val('selIsoMode') || String(o) !== String(origin())) return false;
+  for (const p of list) p.trip = times.get(p.id) || null;
+  return true;
+}
 
 function autoPick() {
-  const picked = [];
-  const byCat = {};
-  for (const p of state.pois) if (!byCat[p.cat]) byCat[p.cat] = p;
-  for (const c of PRIORITY) {
-    if (picked.length >= 8) break;
-    if (byCat[c]) picked.push(byCat[c].id);
-  }
-  state.selected = state.custom.map((p) => p.id).concat(picked).slice(0, MAX_POI);
+  state.selected = state.custom.map((p) => p.id).concat(pickPois(state.pois)).slice(0, MAX_POI);
   // gợi ý đường chính: đường cấp lớn gần nhất (danh sách giờ có cả đường nhỏ trong khu dân cư)
   const main = state.roads.find((r) => /^(motorway|trunk|primary|secondary|tertiary)$/.test(r.kind)) || state.roads[0];
   state.roadSel = main ? [main.name] : [];
@@ -445,6 +461,7 @@ function renderPoiList() {
   const q = $('poiFilter').value.trim().toLowerCase();
   const cf = $('poiCatFilter').value;
   $('poiCount').textContent = state.selected.length;
+  const speed = tripSpeed();
   const list = allPois().filter((p) => (!q || p.name.toLowerCase().includes(q)) && (!cf || p.cat === cf));
   if (!list.length) {
     box.innerHTML = `<p class="empty">${allPois().length ? 'Không có kết quả phù hợp.' : 'Chưa có dữ liệu – bấm “Quét tiện ích”.'}</p>`;
@@ -459,31 +476,33 @@ function renderPoiList() {
     g.sort((a, b) => a.dist - b.dist);
     const head = document.createElement('div');
     head.className = 'cat';
-    head.textContent = `${CATS[cat].icon} ${CATS[cat].label} (${g.length})`;
+    head.innerHTML = iconSvg(CATS[cat].icon);
+    head.append(` ${CATS[cat].label} (${g.length})`);
     frag.appendChild(head);
     const show = q || cf ? g : g.filter((p, i) => i < 8 || state.selected.includes(p.id));
     for (const p of show) {
       const on = state.selected.includes(p.id);
-      const row = document.createElement('div');
+      const row = document.createElement('label');
       row.className = 'poi-item' + (on ? ' on' : '');
-      row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}><span></span><span class="d">${fmtDist(p.dist)}</span>`;
+      row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}><span></span><span class="d"></span>`;
       row.children[1].textContent = p.name + (p.custom ? ' (tự thêm)' : '');
-      row.addEventListener('click', (e) => {
-        if (e.target.classList.contains('x')) return;
-        togglePoi(p.id);
-      });
-      if (p.custom) {
+      if (unclearName(p)) { row.classList.add('unclear'); row.title = 'Tên chưa cho biết rõ đây là gì, nên xác minh trước khi dùng'; }
+      const trip = p.route || p.trip;
+      row.children[2].textContent = trip ? `${fmtDist(trip.distance)} · ${tripMinutes(trip, speed)} phút` : `cách ${fmtDist(p.dist)}`;
+      row.children[0].addEventListener('change', () => togglePoi(p.id));
+      const tool = (icon, title, run) => {
         const x = document.createElement('button');
-        x.className = 'x';
-        x.textContent = '✕';
-        x.title = 'Xoá điểm tự thêm';
-        x.onclick = () => {
-          state.custom = state.custom.filter((c) => c.id !== p.id);
-          state.selected = state.selected.filter((id) => id !== p.id);
-          renderPoiList(); refreshEditor(); markDirty(); save();
-        };
+        x.type = 'button'; x.className = 'x'; x.dataset.icon = icon; x.title = title;
+        x.setAttribute('aria-label', `${title}: ${p.name}`);
+        x.onclick = (e) => { e.preventDefault(); run(); }; // nút nằm trong label, không để bật/tắt ô chọn
         row.appendChild(x);
-      }
+      };
+      if (on) tool('edit', 'Sửa tên', () => renamePoi(p));
+      if (p.custom) tool('close', 'Xoá điểm tự thêm', () => {
+        state.custom = state.custom.filter((c) => c.id !== p.id);
+        state.selected = state.selected.filter((id) => id !== p.id);
+        renderPoiList(); refreshEditor(); markDirty(); save();
+      });
       frag.appendChild(row);
     }
   }
@@ -491,11 +510,19 @@ function renderPoiList() {
   box.appendChild(frag);
 }
 
+// Tên trên bản đồ có thể sai chính tả hoặc đã đổi chủ: cho sửa, và giữ tên đã sửa khi quét lại
+function renamePoi(p) {
+  const name = prompt('Tên hiện trong video:', p.name)?.trim().slice(0, 80);
+  if (!name || name === p.name) return;
+  p.name = name; p.renamed = true;
+  renderPoiList(); refreshEditor(); markDirty(); save();
+}
+
 function togglePoi(id) {
   const i = state.selected.indexOf(id);
   if (i >= 0) state.selected.splice(i, 1);
   else {
-    if (state.selected.length >= MAX_POI) return toast(`Chỉ chọn tối đa ${MAX_POI} tiện ích để video gọn và dễ xem.`);
+    if (state.selected.length >= MAX_POI) { renderPoiList(); return toast(`Chỉ chọn tối đa ${MAX_POI} tiện ích để video gọn và dễ xem.`); }
     state.selected.push(id);
   }
   renderPoiList(); refreshEditor(); markDirty(); save();
@@ -517,7 +544,9 @@ function renderRegional() {
     const b = document.createElement('button');
     b.className = on && !far ? 'on' : '';
     b.disabled = far;
-    b.textContent = `${on ? '✓' : '+'} ${l.icon} ${l.name}${o ? ' · ' + fmtDist(d) : ''}${l.custom ? ' ✕' : ''}`;
+    b.innerHTML = iconSvg(l.icon);
+    b.append(` ${l.name}${o ? ', ' + fmtDist(d) : ''}${l.custom ? ' ✕' : ''}`);
+    b.setAttribute('aria-pressed', String(on && !far));
     b.title = l.custom ? 'Điểm tự thêm – bấm để xoá' : '';
     b.onclick = () => {
       const i = state.lmSel.indexOf(l.id);
@@ -541,7 +570,8 @@ function renderRegional() {
     const b = document.createElement('button');
     b.className = on && !far ? 'on' : '';
     b.disabled = far;
-    b.textContent = `${on ? '✓' : '+'} 🚧 ${f.name}${nr ? ' · cách ' + fmtDist(nr.dist) : ''}`;
+    b.textContent = `${f.name}${nr ? ', cách ' + fmtDist(nr.dist) : ''}`;
+    b.setAttribute('aria-pressed', String(on && !far));
     b.onclick = () => {
       const i = state.infraSel.indexOf(f.id);
       if (i >= 0) state.infraSel.splice(i, 1); else state.infraSel.push(f.id);
@@ -553,13 +583,13 @@ function renderRegional() {
 
 function renderRoads() {
   const box = $('roadList');
-  if (!state.roads.length) { box.innerHTML = '<p class="empty">—</p>'; return; }
+  if (!state.roads.length) { box.innerHTML = '<p class="empty">Tên đường hiện ở đây sau khi quét.</p>'; return; }
   box.innerHTML = '';
   for (const r of state.roads) {
     const b = document.createElement('button');
     const on = state.roadSel.includes(r.name), minor = state.roadMinor.includes(r.name);
     b.className = on ? 'on' : minor ? 'minor' : '';
-    b.textContent = `${on ? '⭐' : minor ? '➖' : '☆'} ${r.name} · ${fmtDist(r.dist)}`;
+    b.textContent = `${on ? 'Chính: ' : minor ? 'Phụ: ' : ''}${r.name}, ${fmtDist(r.dist)}`;
     // bấm lần lượt: chưa chọn → chính → phụ → bỏ chọn (nhóm nào đủ 3 thì bỏ qua nhóm đó)
     b.onclick = () => {
       const drop = (arr) => arr.splice(arr.indexOf(r.name), 1);
@@ -574,25 +604,40 @@ function renderRoads() {
   }
 }
 
+// Điền tên phường/tỉnh cho cảnh mở đầu; chữ người dùng tự gõ được giữ nguyên, tra lỗi thì để trống.
+async function fillPlaceName() {
+  if (val('f_place').trim()) return;
+  try {
+    const place = await fetchPlaceName(origin());
+    if (place && !val('f_place').trim()) $('f_place').value = place;
+  } catch (e) { console.warn('Không tra được tên khu vực:', e.message); }
+}
+
 async function scan() {
   if (!state.center) return toast('Hãy xác định vị trí ở bước 1 trước.', true);
   const btn = $('btnScan');
   btn.disabled = true;
-  btn.textContent = '⏳ Đang quét… (tối đa ~30 giây)';
+  btn.textContent = 'Đang quét, tối đa khoảng 30 giây';
   const project = projectRevision;
   try {
     const radius = +val('selRadius');
-    const res = await fetchSurroundings(origin(), radius, 5000, (m) => (btn.textContent = '⏳ ' + m));
+    const res = await fetchSurroundings(origin(), radius, 5000, (m) => (btn.textContent = m));
     if (project !== projectRevision) return;
-    const keep = new Set(state.selected);
+    await fillPlaceName();
+    if (project !== projectRevision) return;
+    const keep = new Set(state.selected), renamed = new Map(state.pois.filter((p) => p.renamed).map((p) => [p.id, p.name]));
     state.pois = res.pois.slice(0, 600);
+    for (const p of state.pois) if (renamed.has(p.id)) Object.assign(p, { name: renamed.get(p.id), renamed: true });
     state.roads = res.roads;
     state.selected = state.selected.filter((id) => getPoi(id));
     state.roadSel = state.roadSel.filter((n) => state.roads.some((r) => r.name === n));
     state.roadMinor = state.roadMinor.filter((n) => state.roads.some((r) => r.name === n));
+    btn.textContent = 'Đang tính thời gian đi thật…';
+    await loadTrips();
+    if (project !== projectRevision) return;
     if (!keep.size || !state.selected.length) autoPick();
     renderPoiList(); renderRoads(); refreshEditor();
-    if (!res.pois.length) toast('Không tìm thấy tiện ích nào trong bán kính này. Thử tăng bán kính, hoặc thêm bằng tay (➕ Thêm tiện ích).', true, 7000);
+    if (!res.pois.length) toast('Không tìm thấy tiện ích nào trong bán kính này. Thử tăng bán kính, hoặc thêm bằng tay (nút “Thêm tiện ích”).', true, 7000);
     else toast(`Tìm thấy ${res.pois.length} tiện ích và ${res.roads.length} tuyến đường trong ${res.seconds.toFixed(1).replace('.', ',')} giây (nguồn: ${res.sources.join(' + ')}). Đã gợi ý sẵn – bạn chỉnh lại tuỳ ý.`, false, 6000);
     markDirty(); save();
     document.dispatchEvent(new CustomEvent('va:scan-complete', { bubbles: true }));
@@ -600,7 +645,7 @@ async function scan() {
     toast(e.message || String(e), true, 6000);
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔍 Quét tiện ích';
+    btn.textContent = 'Quét tiện ích';
   }
 }
 
@@ -616,6 +661,7 @@ function clearProjectResources() {
   cancelAi('Đã dừng AI khi mở dự án.');
   stopDemo(); stopMusicPreview();
   stopPreview();
+  clearDownload();
   if (recorder) {
     const active = recorder;
     recorder = null;
@@ -623,7 +669,7 @@ function clearProjectResources() {
     if (active.state !== 'inactive') active.stop();
     active.stream.getTracks().forEach((t) => t.stop());
   }
-  $('btnRecord').textContent = '🎙️ Thu âm';
+  $('btnRecord').textContent = 'Thu âm';
   $('btnRecord').classList.remove('primary');
   for (const m of state.media) releaseMedia(m);
   for (const el of $('mediaList').querySelectorAll('img,video')) {
@@ -718,9 +764,9 @@ async function decodeFile(file) {
   return await actx().decodeAudioData(buf);
 }
 function renderAudioInfo() {
-  $('voiceInfo').textContent = state.voice ? `🎙️ ${state.voiceName} · ${state.voice.duration.toFixed(1)}s` : '';
+  $('voiceInfo').textContent = state.voice ? `${state.voiceName} · ${state.voice.duration.toFixed(1)}s` : '';
   $('btnClearVoice').hidden = !state.voice;
-  $('musicInfo').textContent = state.music ? `🎵 ${state.musicName}` : '';
+  $('musicInfo').textContent = state.music ? state.musicName : '';
   $('btnClearMusic').hidden = !state.music;
 }
 function clearSceneAudio() {
@@ -736,7 +782,7 @@ function stopMusicPreview() {
   }
   if (musicPreviewGain) { musicPreviewGain.disconnect(); musicPreviewGain = null; }
   musicPreviewTrack = '';
-  $('btnMusicPreview').textContent = '▶ Nghe thử nhạc';
+  $('btnMusicPreview').textContent = 'Nghe thử';
   $('btnMusicPreview').setAttribute('aria-pressed', 'false');
   syncStudioUI();
 }
@@ -748,7 +794,7 @@ async function previewMusic() {
   stopMusicPreview(); stopPreview();
   musicPreviewTrack = track;
   const epoch = musicPreviewEpoch;
-  $('btnMusicPreview').textContent = '⏳ Đang chuẩn bị nhạc…';
+  $('btnMusicPreview').textContent = 'Đang chuẩn bị…';
   try {
     const ctx = actx();
     await ctx.resume();
@@ -760,7 +806,7 @@ async function previewMusic() {
     musicPreviewSrc.buffer = buffer; musicPreviewSrc.loop = true;
     musicPreviewSrc.connect(musicPreviewGain).connect(ctx.destination);
     musicPreviewSrc.start();
-    $('btnMusicPreview').textContent = '⏹ Dừng nghe thử';
+    $('btnMusicPreview').textContent = 'Dừng nghe thử';
     $('btnMusicPreview').setAttribute('aria-pressed', 'true');
     syncStudioUI();
   } catch (e) {
@@ -884,9 +930,9 @@ function aiInputKey(kind) {
 function sceneScriptInput() {
   return {
     scenes: keyedScenes().map(({ name, sceneKey, start, dur }) => ({ name, sceneKey, start, dur })),
-    info: info(), pois: state.selected.map(getPoi).filter(Boolean).sort((a, b) => a.dist - b.dist),
-    roads: state.roads.filter((r) => state.roadSel.includes(r.name)), tone: val('selTone'), speedKmh: +val('inSpeed') || 30,
-    hasIso: val('chkIso'), scanRadius: +val('selRadius'),
+    info: info(), pois: selectedPois(),
+    roads: state.roads.filter((r) => state.roadSel.includes(r.name)), tone: val('selTone'), speedKmh: tripSpeed(),
+    scanRadius: +val('selRadius'),
     landmarks: allLandmarks().filter((l) => state.lmSel.includes(l.id)), infra: INFRA_LIST.filter((f) => state.infraSel.includes(f.id)),
   };
 }
@@ -997,7 +1043,7 @@ async function toggleRecord() {
     recorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       recorder = null;
-      btn.textContent = '🎙️ Thu âm';
+      btn.textContent = 'Thu âm';
       btn.classList.remove('primary');
       try {
         const blob = new Blob(chunks, { type: chunks[0] && chunks[0].type });
@@ -1011,7 +1057,7 @@ async function toggleRecord() {
       } catch (e) { toast('Không đọc được bản thu: ' + e.message, true); }
     };
     recorder.start();
-    btn.textContent = '⏹ Dừng thu';
+    btn.textContent = 'Dừng thu';
     btn.classList.add('primary');
     toast('Đang thu âm… đọc kịch bản phía trên rồi bấm “Dừng thu”.');
   } catch (e) {
@@ -1026,17 +1072,19 @@ function fitPreview() {
   if (renderingOutput) return;
   const [cw, ch] = stageSize();
   const wrap = $('stageWrap');
+  const fills = window.innerWidth > 900 || document.fullscreenElement === wrap; // CSS đã cho chiều cao
+  wrap.style.height = '';
   const ww = wrap.clientWidth;
-  const maxH = window.innerWidth < 900 ? window.innerHeight * 0.58 : window.innerHeight - 190;
+  const maxH = fills ? wrap.clientHeight : window.innerHeight * 0.42;
   const s = Math.max(0.01, Math.min(Math.max(1, ww) / cw, Math.max(1, maxH) / ch));
   const sc = $('stageScale');
   sc.style.width = cw + 'px';
   sc.style.height = ch + 'px';
   sc.style.position = 'absolute';
   sc.style.left = (ww - cw * s) / 2 + 'px';
-  sc.style.top = '0';
+  sc.style.top = fills ? Math.max(0, (maxH - ch * s) / 2) + 'px' : '0';
   sc.style.transform = `scale(${s})`;
-  wrap.style.height = ch * s + 'px';
+  if (!fills) wrap.style.height = ch * s + 'px';
   const ov = $('overlay');
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   ov.width = Math.round(cw * s * dpr);
@@ -1071,12 +1119,33 @@ function ensureBuilt() {
   return buildPromise;
 }
 
+// Đưa dữ liệu lên bản đồ dựng video, dùng chung cho dự án và demo. Trả về false nếu dữ liệu đã đổi giữa chừng.
+async function dressStage({ styleId, imagery, look, theme, plot, roads = [], minor = [], iso = null, plotHeight = 0, stale }) {
+  await stage.setStyle(styleId, imagery || undefined);
+  if (stale()) return false;
+  const fonts = lookFonts(look);
+  if (!fonts.every((spec) => document.fonts.check(spec, 'Tiếng Việt'))) {
+    await Promise.all(fonts.map((spec) => document.fonts.load(spec, 'Tiếng Việt')));
+    if (stale()) return false;
+  }
+  const linesFC = (list) => collection(list.flatMap((r) => r.lines.map((line) => feature('LineString', line))));
+  stage.setTheme(theme);
+  stage.plotHeight = plotHeight;
+  stage.setData('plot', polygonFC(plot));
+  stage.setData('iso', iso && collection(iso.map((f) => ({ type: 'Feature', properties: { minutes: f.minutes }, geometry: f.geometry }))));
+  stage.setData('roads', linesFC(roads));
+  stage.setData('roads2', linesFC(minor));
+  stage.setData('routes', null);
+  stage.cache = {};
+  return true;
+}
+
 async function buildRevision(current) {
   if (!state.center) throw new Error('Chưa có vị trí. Hãy làm bước 1.');
   const fields = Object.fromEntries(FIELDS.map((id) => [id, val(id)]));
   const plot = state.plot.length >= 3 ? state.plot.map((p) => [...p]) : null;
   const o = plot ? centroid(plot) : [...state.center];
-  const sel = state.selected.map(getPoi).filter(Boolean).map((p) => ({ ...p, lngLat: [...p.lngLat] })).sort((a, b) => a.dist - b.dist);
+  const sel = selectedPois().map((p) => ({ ...p, lngLat: [...p.lngLat] }));
   const roads = state.roads.map((r) => ({ ...r }));
   const roadSel = [...state.roadSel], roadMinor = [...state.roadMinor];
   const selectedLandmarks = allLandmarks().filter((x) => state.lmSel.includes(x.id)).map((l) => ({ ...l, lngLat: [...l.lngLat] }));
@@ -1088,30 +1157,30 @@ async function buildRevision(current) {
   const plotArea = state.plotAreaExact || 0, plotEdges = state.plotEdgesExact ? [...state.plotEdgesExact] : null;
   const details = info();
   const mode = fields.o_mode;
+  const travel = fields.selIsoMode;
   if (mode === 'flyover') {
-    const key = o.join(',');
+    const key = o.join(',') + '|' + travel;
     for (let i = 0; i < sel.length; i++) {
       const p = sel[i];
       if (!p.route || p.routeFrom !== key) {
         status(`Đang tính đường đi ${i + 1}/${sel.length}: ${p.name}…`);
-        p.route = await fetchRoute(o, p.lngLat);
+        p.route = await fetchRoute(o, p.lngLat, { mode: travel, area: p.area });
         if (current !== revision) return;
         p.routeFrom = key;
       }
     }
   }
-  // Đường nối từ lô đất tới điểm gần nhất của các đường chính đã chọn
+  // Khu rộng (KCN…): ghim đặt ở lối vào, nơi tuyến đường dừng, thay vì giữa khu
+  for (const p of sel) if (p.area) p.lngLat = p.route?.clipped ? p.route.coords[p.route.coords.length - 1] : p.dist > 0 ? edgeOf(o, p.area) : p.lngLat;
+  // Đường nối từ lô đất ra các đường chính đã chọn
   const roadsSel = roads.filter((r) => roadSel.includes(r.name));
   for (const r of roadsSel) {
-    let best = null, bd = Infinity;
-    for (const l of r.lines) { const q = nearestOnLine(o, l); const d = haversine(o, q); if (d < bd) { bd = d; best = q; } }
-    if (!best) continue;
-    const key = o.join(',') + '>' + best.join(',');
+    const key = o.join(',') + '|' + travel;
     if (!r.connector || r.connector.key !== key) {
       status(`Đang tính đường nối tới ${r.name}…`);
-      const rt = bd < 25 ? { coords: [o, best], distance: bd, road: true } : await fetchRoute(o, best);
+      const connector = await connectRoad(o, r.lines, { mode: travel });
       if (current !== revision) return;
-      r.connector = { ...rt, point: best, key };
+      r.connector = { ...connector, key };
     }
   }
   // Điểm mốc kết nối vùng
@@ -1121,7 +1190,7 @@ async function buildRevision(current) {
     const key = o.join(',');
     if (!l.route || l.routeFrom !== key) {
       status(`Đang tính đường tới ${l.name}…`);
-      l.route = await fetchRoute(o, l.lngLat);
+      l.route = await fetchRoute(o, l.lngLat, FAR_TRIP);
       if (current !== revision) return;
       l.routeFrom = key;
     }
@@ -1140,29 +1209,20 @@ async function buildRevision(current) {
     const key = o.join(',') + fields.selIsoMode;
     if (state.isoKey !== key || !state.iso) {
       status('Đang tính vùng thời gian di chuyển…');
-      iso = await fetchIsochrones(o, [5, 10, 15], fields.selIsoMode);
+      try { iso = await fetchIsochrones(o, [5, 10, 15], fields.selIsoMode); }
+      catch (e) { toast(`Chưa lấy được vùng 5–10–15 phút (${e.message}). Video tạm bỏ cảnh này, dựng lại sau để thử lấy lại.`, true, 7000); }
       if (current !== revision) return;
     } else iso = state.iso;
-    isoKey = key;
+    if (iso) isoKey = key;
   }
   status('Đang dựng video…');
   const styleId = fields.o_style;
-  await stage.setStyle(styleId);
+  const imagery = /^satellite/.test(styleId) ? await pickImagery(o) : null;
   if (current !== revision) return;
-  stage.setTheme(fields.o_theme);
-  stage.plotHeight = fields.o_block ? 18 : 0;
-  stage.setData('plot', plot ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...plot, plot[0]]] } }] } : null);
-  stage.setData('iso', iso ? { type: 'FeatureCollection', features: iso.map((f) => ({ type: 'Feature', properties: { minutes: f.minutes }, geometry: f.geometry })) } : null);
-  const lineFC = (rs) => ({ type: 'FeatureCollection', features: rs.flatMap((r) => r.lines.map((l) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: l } }))) });
-  stage.setData('roads', lineFC(roadsSel));
-  stage.setData('roads2', lineFC(roads.filter((r) => roadMinor.includes(r.name))));
-  stage.setData('routes', null);
-  stage.cache = {};
-  if (!document.fonts.check('700 20px "Be Vietnam Pro"')) {
-    await Promise.all([600, 700, 800].map((w) => document.fonts.load(`${w} 20px "Be Vietnam Pro"`, 'Tiếng Việt')));
-    if (current !== revision) return;
-  }
-  const isoLabel = { motor_scooter: 'xe máy', auto: 'ô tô', bicycle: 'xe đạp', pedestrian: 'đi bộ' }[fields.selIsoMode];
+  if (!await dressStage({ styleId, imagery, look: fields.o_videoLook, theme: fields.o_theme, plot, roads: roadsSel, minor: roads.filter((r) => roadMinor.includes(r.name)), iso,
+    plotHeight: fields.o_block ? 18 : 0, stale: () => current !== revision })) return;
+  const isoLabel = TRAVEL_MODES[travel];
+  const routeSources = [...new Set([...sel.map((p) => p.route), ...roadsSel.map((r) => r.connector), ...landmarks.map((l) => l.route)].map((r) => r?.source).filter(Boolean))];
   const timelineInput = {
     stage,
     center: o,
@@ -1177,12 +1237,14 @@ async function buildRevision(current) {
     script: fields.inScript,
     narration: [],
     voiceDuration: voice ? voice.duration : 0,
-    credit: MAP_STYLES[styleId].credit + ' · Đường đi: OSRM',
+    credit: MAP_STYLES[styleId].credit + (routeSources.length ? ' · Đường đi: ' + routeSources.join(', ') : ''),
     haze: MAP_STYLES[styleId].haze,
+    tileZoom: imagery?.maxzoom,
+    place: fields.o_place ? fields.f_place.trim() : '',
     plotArea,
     plotEdges,
     opts: {
-      theme: fields.o_theme, videoLook: fields.o_videoLook, mono: !!PRESETS[fields.o_preset]?.mono, pace: +fields.o_pace, mode, speedKmh: +fields.inSpeed || 30,
+      theme: fields.o_theme, videoLook: fields.o_videoLook, mono: !!PRESETS[fields.o_preset]?.mono, pace: +fields.o_pace, mode, speedKmh: fields.o_timing === 'speed' ? +fields.inSpeed || 30 : null,
       showDims: fields.o_dims, subtitles: fields.o_subs, radius: +fields.selRadius, isoLabel, voiceDelay: 0.5, orbit: +fields.o_orbit, clean: fields.o_clean,
     },
   };
@@ -1191,13 +1253,14 @@ async function buildRevision(current) {
   const matchingNarration = voice ? [] : narration.filter((row) => knownKeys.has(row.sceneKey));
   if (matchingNarration.length) nextTimeline = buildTimeline({ ...timelineInput, narration: matchingNarration.map(({ sceneKey, text, duration }) => ({ sceneKey, text, duration: duration ?? 0 })) });
   const sceneTimes = new Map(keyedScenes(nextTimeline).map((s) => [s.sceneKey, s.start]));
-  const sceneAudio = matchingNarration.filter((row) => row.buffer && row.text.trim()).map((row) => {
-    return { buffer: row.buffer, start: sceneTimes.get(row.sceneKey) + 0.1 };
-  });
-  const nextMixed = await mixAudio({
+  const sceneAudio = matchingNarration.filter((row) => row.buffer && row.text.trim()).map((row) => ({ buffer: row.buffer, start: sceneTimes.get(row.sceneKey) + 0.1 }));
+  // Có lời đọc: chuẩn -16 LUFS. Chỉ có nhạc: to nhỏ theo thanh trượt. Chỉ có hiệu ứng: để nhẹ hơn.
+  const musicVol = +fields.musicVol, spoken = !!voice || sceneAudio.length > 0;
+  const loudness = spoken ? -16 : (music || fields.o_bgm) && musicVol > 0 ? -16 + 20 * Math.log10(Math.min(1.4, Math.max(0.1, musicVol / 0.35))) : -22;
+  const nextMixed = levelAudio(await mixAudio({
     voice, music, duration: nextTimeline.duration, voiceDelay: 0.5, musicVolume: +fields.musicVol,
     bgm: fields.o_bgm, musicTrack: fields.musicTrack, narration: sceneAudio, sfx: fields.o_sfx ? nextTimeline.scenes : null,
-  });
+  }), loudness);
   if (current !== revision) return;
   for (const p of sel) Object.assign(getPoi(p.id), { route: p.route, routeFrom: p.routeFrom });
   for (const l of landmarks) Object.assign(allLandmarks().find((x) => x.id === l.id), { route: l.route, routeFrom: l.routeFrom });
@@ -1206,9 +1269,30 @@ async function buildRevision(current) {
   timeline = nextTimeline; mixed = nextMixed;
   dirty = false;
   playT = 0;
-  status(`Video dài ${fmtTime(timeline.duration)} · ${sel.length} tiện ích · ${state.media.length} ảnh/video`);
+  status(state.media.length ? `Kèm ${state.media.length} ảnh/video của bạn` : '');
   if (narration.some((row) => !knownKeys.has(row.sceneKey))) setAiStatus('Một số lời đọc thuộc cảnh không còn trong video và đã bỏ qua. Hãy tạo lại kịch bản theo cảnh.');
-  syncStudioUI();
+  syncStudioUI(); renderReview(); renderPoiList();
+}
+
+// Danh sách điểm nên xem lại, hiện ngay trên nút Xuất ở bước 4
+function renderReview() {
+  const box = $('reviewBox');
+  const items = reviewProject({
+    center: state.center, plot: state.plot, plotCenter: origin(), area: state.plotAreaExact || (state.plot.length >= 3 ? polygonArea(state.plot) : 0),
+    areaText: val('f_area'), pois: selectedPois(), roads: state.roads.filter((r) => state.roadSel.includes(r.name)),
+    clean: val('o_clean'), phone: val('f_phone'), duration: !dirty && timeline ? timeline.duration : 0,
+  });
+  box.hidden = !state.center;
+  box.innerHTML = '';
+  const title = document.createElement('b');
+  title.textContent = items.length ? `${items.length} điểm nên xem lại trước khi xuất` : 'Đã kiểm tra, không thấy điểm nào cần sửa';
+  box.append(title);
+  for (const { step, text } of items) {
+    const row = document.createElement('button');
+    row.type = 'button'; row.textContent = text;
+    row.onclick = () => updateStep(step);
+    box.append(row);
+  }
 }
 
 let lastPrep = 0;
@@ -1246,7 +1330,7 @@ function startPreview() {
   stopMusicPreview();
   if (playT >= current.duration - 0.05) playT = 0;
   playing = true;
-  $('btnPlay').textContent = '⏸';
+  $('btnPlay').classList.toggle('is-playing', true);
   if (!demoActive && mixed) {
     const c = actx();
     c.resume();
@@ -1262,7 +1346,7 @@ function stopPreview() {
   narrationPreviewEpoch++;
   narrationPreviewKey = '';
   playing = false;
-  $('btnPlay').textContent = '▶';
+  $('btnPlay').classList.toggle('is-playing', false);
   if (audioSrc) { audioSrc.onended = null; audioSrc.stop(); audioSrc.disconnect(); audioSrc = null; }
 }
 
@@ -1277,7 +1361,8 @@ function stopDemo() {
     for (const id of ['plot', 'roads', 'roads2', 'routes', 'iso']) stage.setData(id, null);
     stage.cache = {};
   }
-  status(state.center ? 'Dự án đã sẵn sàng. Bấm “Dựng & xem trước” để xem dữ liệu của bạn.' : 'Hãy chọn vị trí để bắt đầu dự án.');
+  $('timeText').textContent = '0:00 / 0:00'; $('scrub').value = 0;
+  status('');
 }
 
 function playDemo() {
@@ -1289,21 +1374,14 @@ function playDemo() {
     const project = createDemoProject();
     project.opts.videoLook = val('o_videoLook');
     project.opts.theme = val('o_theme');
-    const styleId = 'satellite';
-    await stage.setStyle(styleId);
+    const imagery = await pickImagery(project.center);
     if (epoch !== demoEpoch) return;
-    const plot = project.plot;
-    stage.setTheme(project.opts.theme);
-    stage.plotHeight = 0;
-    stage.setData('plot', plot?.length >= 3 ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...plot, plot[0]]] } }] } : null);
-    const lineFC = (roads) => ({ type: 'FeatureCollection', features: roads.flatMap((r) => r.lines.map((line) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } }))) });
-    stage.setData('roads', lineFC(project.roads || []));
-    for (const id of ['roads2', 'routes', 'iso']) stage.setData(id, null);
-    stage.cache = {};
-    demoTimeline = buildTimeline({ ...project, stage });
+    const { videoLook: look, theme } = project.opts;
+    if (!await dressStage({ styleId: 'satellite', imagery, look, theme, plot: project.plot, roads: project.roads, stale: () => epoch !== demoEpoch })) return;
+    demoTimeline = buildTimeline({ ...project, stage, tileZoom: imagery.maxzoom });
     demoActive = true; playT = 0;
     $('demoBadge').hidden = false;
-    status('Đang xem video mẫu minh họa · chưa thay đổi dự án của bạn.');
+    status(''); // nhãn demo phía trên đã nói rõ
     syncStudioUI(); fitPreview(); renderPreview(0);
     if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) startPreview();
   })().catch((e) => {
@@ -1354,11 +1432,26 @@ function doExport() {
   return exportPromise;
 }
 
+// Bỏ bản xuất trước khỏi bộ nhớ: mỗi video khoảng 100 MB, giữ lại nhiều bản dễ làm điện thoại đầy RAM
+let downloadUrl = '';
+function clearDownload() {
+  $('downloadBox').innerHTML = '';
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = '';
+}
+function saveFile(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
 async function doExportOnce() {
   if (!canExport()) return toast('Trình duyệt này chưa hỗ trợ xuất video. Hãy dùng Chrome, Edge hoặc Safari (iOS 16.4+) bản mới.', true, 7000);
   const btn = $('btnExport');
   btn.disabled = true;
-  $('downloadBox').innerHTML = '';
+  clearDownload();
   let wake = null;
   try {
     try { wake = await navigator.wakeLock?.request('screen'); } catch (_) {}
@@ -1374,9 +1467,9 @@ async function doExportOnce() {
         $('exportText').textContent = `Đang xuất ${(p * 100).toFixed(0)}% · còn khoảng ${fmtTime(eta)}`;
       },
     }));
-    const url = URL.createObjectURL(res.blob);
+    const url = downloadUrl = URL.createObjectURL(res.blob);
     const name = slug(val('f_title') || 'video-vi-tri') + '.mp4';
-    $('downloadBox').innerHTML = `<a href="${url}" download="${name}">⬇️ Tải video (${(res.blob.size / 1048576).toFixed(1)} MB)</a><video src="${url}" controls playsinline></video>`;
+    $('downloadBox').innerHTML = `<a href="${url}" download="${name}">Tải video (${(res.blob.size / 1048576).toFixed(1)} MB)</a><video src="${url}" controls playsinline></video>`;
     if (res.codec !== 'avc') toast('Trình duyệt không có H.264 nên video dùng VP9 – nếu không mở được trên iPhone, hãy xuất lại bằng Chrome trên máy tính.', false, 8000);
     else toast('Xuất video xong! Bấm “Tải video”.');
   } catch (e) {
@@ -1416,10 +1509,7 @@ async function doCoverOnce() {
       timeline.drawOverlay(ctx, W, H, t);
       return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
     });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = slug(val('f_title') || 'anh-bia') + '.jpg';
-    a.click();
+    saveFile(blob, slug(val('f_title') || 'anh-bia') + '.jpg');
   } catch (e) { toast(e.message || String(e), true); }
   finally { renderingOutput = false; fitPreview(); renderPreview(playT); }
 }
@@ -1531,7 +1621,7 @@ function resetCornerPreview() {
 function setPreviewPlot(points) {
   const src = editor && editor.getSource('e-preview');
   if (!src) return;
-  src.setData(points ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...points, points[0]]] } }] } : { type: 'FeatureCollection', features: [] });
+  src.setData(polygonFC(points));
 }
 
 function readCorners() {
@@ -1611,19 +1701,13 @@ function fmtNum(n) {
 function applyCorners() {
   if (!cornerResult) return;
   const points = cornerResult;
-  const exact = cornerArea;
-  const exactLens = cornerLens;
   state.plot = points;
   const c = centroid(points);
   if (!state.center || haversine(state.center, c) > 30) setCenter(c, false);
   resetCornerPreview();
-  afterPlotChange();
-  state.plotAreaExact = exact; // diện tích tính từ X,Y của sổ (khớp số trên sổ)
-  state.plotEdgesExact = exactLens;
-  refreshEditor();
-  save();
+  afterPlotChange({ area: cornerArea, edges: cornerLens }); // tính từ X,Y của sổ nên khớp số trên sổ
   editor.fitBounds(bboxOf(points), { padding: 70, maxZoom: 19.5 });
-  toast(`Đã vẽ ranh lô đất ${points.length} góc · ${fmtArea(exact > 0 ? exact : polygonArea(points))}. Chuyển sang “Vệ tinh” để kiểm tra; lệch thì dùng nút “Dịch ranh”.`, false, 7000);
+  toast(`Đã vẽ ranh lô đất ${points.length} góc · ${fmtArea(cornerArea || polygonArea(points))}. Chuyển sang “Vệ tinh” để kiểm tra; lệch thì dùng nút “Dịch ranh”.`, false, 7000);
 }
 
 // ---------- khởi tạo ----------
@@ -1641,17 +1725,27 @@ function fillSelects() {
   for (const [k, s] of Object.entries(MAP_STYLES)) (s.group === 'art' ? og2 : og1).appendChild(new Option(s.label, k));
   $('o_style').append(og1, og2);
   for (const [k, l] of Object.entries(TONES)) $('selTone').add(new Option(l, k));
-  for (const [k, c] of Object.entries(CATS)) $('poiCatFilter').add(new Option(`${c.icon} ${c.label}`, k));
-  for (const [id, entries, fallback] of [['o_videoLook', VIDEO_LOOKS, 'signature'], ['musicTrack', MUSIC_TRACKS, 'studio']]) {
-    const select = $(id), previous = select.value;
-    for (const [key, item] of Object.entries(entries)) {
-      const option = Array.from(select.options).find((item) => item.value === key);
-      if (option) option.textContent = item.label;
-      else select.add(new Option(item.label, key));
-    }
-    select.value = Object.hasOwn(entries, previous) ? previous : fallback;
-  }
+  for (const [k, c] of Object.entries(CATS)) $('poiCatFilter').add(new Option(c.label, k));
   syncAiModelChoices();
+}
+
+// Tìm địa điểm theo tên rồi liệt kê để người dùng chọn
+async function searchPlaces(inputId, boxId, nothing, onPick) {
+  const q = $(inputId).value.trim(), box = $(boxId);
+  if (!q) return;
+  const say = (text) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = text; box.innerHTML = ''; box.append(p); };
+  say('Đang tìm…');
+  try {
+    const found = await geocode(q);
+    if (!found.length) return say(nothing);
+    box.innerHTML = '';
+    for (const place of found) {
+      const b = document.createElement('button');
+      b.textContent = place.name;
+      b.onclick = () => { box.innerHTML = ''; onPick(place); };
+      box.appendChild(b);
+    }
+  } catch (e) { say(e.message); }
 }
 
 function bind() {
@@ -1663,16 +1757,16 @@ function bind() {
     const urlMatch = raw.match(/https?:\/\/\S+/);
     const t = urlMatch ? urlMatch[0] : raw;
     const ll = parseLatLng(raw);
-    if (ll) { setCenter(ll); toast('Đã định vị. Kéo ghim 📍 để chỉnh chính xác nếu cần.'); return; }
+    if (ll) { setCenter(ll); toast('Đã định vị. Kéo ghim đỏ để chỉnh chính xác nếu cần.'); return; }
     if (isShortGoogleLink(t)) {
       const btn = $('btnLocate');
       btn.disabled = true;
-      btn.textContent = '⏳ Đang đọc…';
+      btn.textContent = 'Đang đọc…';
       try {
         const r = await unshortenMapsLink(t.replace(/[)\].,;]+$/, ''), parseLatLng);
         if (r) {
           setCenter(r);
-          toast('Đã đọc link rút gọn và định vị. Kéo ghim 📍 để chỉnh chính xác nếu cần.');
+          toast('Đã đọc link rút gọn và định vị. Kéo ghim đỏ để chỉnh chính xác nếu cần.');
         } else {
           toast('Chưa đọc được link rút gọn này. Cách chắc chắn nhất: trong Google Maps, nhấn giữ đúng vị trí để thả ghim đỏ → dãy số toạ độ hiện ở ô tìm kiếm → chạm để sao chép → dán vào đây.', true, 12000);
         }
@@ -1684,22 +1778,11 @@ function bind() {
     }
     toast('Không tìm thấy toạ độ trong nội dung đã dán.', true);
   };
-  $('btnSearch').onclick = async () => {
-    const q = $('inSearch').value.trim();
-    if (!q) return;
-    const box = $('searchResults');
-    box.innerHTML = '<p class="hint">Đang tìm…</p>';
-    try {
-      const rs = await geocode(q);
-      box.innerHTML = rs.length ? '' : '<p class="hint">Không thấy kết quả. Thử ghi ngắn gọn hơn.</p>';
-      for (const r of rs) {
-        const b = document.createElement('button');
-        b.textContent = r.name;
-        b.onclick = () => { setCenter(r.lngLat); box.innerHTML = ''; if (!$('f_address').value) $('f_address').value = r.name.split(',').slice(0, 3).join(','); save(); };
-        box.appendChild(b);
-      }
-    } catch (e) { box.innerHTML = `<p class="hint">${e.message}</p>`; }
-  };
+  $('btnSearch').onclick = () => searchPlaces('inSearch', 'searchResults', 'Không thấy kết quả. Thử ghi ngắn gọn hơn.', (place) => {
+    setCenter(place.lngLat);
+    if (!$('f_address').value) $('f_address').value = place.name.split(',').slice(0, 3).join(',');
+    save();
+  });
   $('inSearch').addEventListener('keydown', (e) => e.key === 'Enter' && $('btnSearch').click());
   $('inLink').addEventListener('keydown', (e) => e.key === 'Enter' && $('btnLocate').click());
   for (const b of $('editMode').querySelectorAll('button')) b.onclick = () => setEditMode(b.dataset.mode);
@@ -1715,11 +1798,7 @@ function bind() {
     const lat = state.plot[0][1];
     const mx = 1 / (111320 * Math.cos((lat * Math.PI) / 180)), my = 1 / 110574;
     state.plot = state.plot.map(([x, y]) => [x + dx * mx, y + dy * my]);
-    const keep = state.plotAreaExact, keepL = state.plotEdgesExact; // dịch ranh không đổi diện tích & cạnh
-    afterPlotChange();
-    state.plotAreaExact = keep;
-    state.plotEdgesExact = keepL;
-    save();
+    afterPlotChange({ area: state.plotAreaExact, edges: state.plotEdgesExact }); // dịch ranh không đổi diện tích & cạnh
   };
   $('selProvince').onchange = () => { $('inLon0').hidden = $('selProvince').value !== 'manual'; resetCornerPreview(); save(); };
   $('inLon0').oninput = resetCornerPreview;
@@ -1730,32 +1809,20 @@ function bind() {
   $('btnReadCorners').onclick = readCorners;
   $('btnCorners').onclick = applyCorners;
   $('btnScan').onclick = scan;
-  $('btnLmAdd').onclick = async () => {
-    const q = $('lmSearch').value.trim();
-    if (!q) return;
-    const box = $('lmResults');
-    box.innerHTML = '<p class="hint">Đang tìm…</p>';
-    try {
-      const rs = await geocode(q);
-      box.innerHTML = rs.length ? '' : '<p class="hint">Không thấy kết quả.</p>';
-      for (const r of rs) {
-        const b = document.createElement('button');
-        b.textContent = r.name;
-        b.onclick = () => {
-          const name = r.name.split(',')[0].trim();
-          const l = { id: 'lm/' + Date.now(), name, short: name, icon: '📍', lngLat: r.lngLat, custom: true };
-          state.lmCustom.push(l);
-          if (state.lmSel.length < 6) state.lmSel.push(l.id);
-          box.innerHTML = '';
-          $('lmSearch').value = '';
-          renderRegional(); markDirty(); save();
-        };
-        box.appendChild(b);
-      }
-    } catch (e) { box.innerHTML = `<p class="hint">${e.message}</p>`; }
-  };
+  $('btnLmAdd').onclick = () => searchPlaces('lmSearch', 'lmResults', 'Không thấy kết quả.', (place) => {
+    const name = place.name.split(',')[0].trim();
+    const l = { id: 'lm/' + Date.now(), name, short: name, icon: '📍', lngLat: place.lngLat, custom: true };
+    state.lmCustom.push(l);
+    if (state.lmSel.length < 6) state.lmSel.push(l.id);
+    $('lmSearch').value = '';
+    renderRegional(); markDirty(); save();
+  });
   $('lmSearch').addEventListener('keydown', (e) => e.key === 'Enter' && $('btnLmAdd').click());
-  $('btnAutoPick').onclick = () => (state.pois.length ? autoPick() : toast('Hãy bấm “Quét tiện ích” trước.'));
+  $('btnAutoPick').onclick = async () => {
+    if (!state.pois.length) return toast('Hãy bấm “Quét tiện ích” trước.');
+    $('btnAutoPick').disabled = true;
+    try { if (await loadTrips()) autoPick(); } finally { $('btnAutoPick').disabled = false; }
+  };
   $('poiFilter').oninput = renderPoiList;
   $('poiCatFilter').onchange = renderPoiList;
   $('selRadius').onchange = () => { refreshEditor(); save(); };
@@ -1796,10 +1863,9 @@ function bind() {
     setAiStatus('Lựa chọn giọng đã đổi. Hãy xác nhận rồi tạo giọng theo lựa chọn mới.');
   });
   $('btnGenScript').onclick = () => {
-    const sel = state.selected.map(getPoi).filter(Boolean).sort((a, b) => a.dist - b.dist);
     $('inScript').value = generateScript({
-      info: info(), pois: sel, roads: state.roads.filter((r) => state.roadSel.includes(r.name)),
-      tone: val('selTone'), speedKmh: +val('inSpeed') || 30, hasIso: val('chkIso'),
+      info: info(), pois: selectedPois(), roads: state.roads.filter((r) => state.roadSel.includes(r.name)),
+      tone: val('selTone'), speedKmh: tripSpeed(),
     });
     markDirty(); save();
   };
@@ -1824,13 +1890,26 @@ function bind() {
   $('btnCancel').onclick = () => exportAbort && exportAbort.abort();
   $('btnCover').onclick = doCover;
   $('o_aspect').onchange = () => { fitPreview(); markDirty(); save(); };
-  $('o_theme').oninput = () => document.documentElement.style.setProperty('--accent', $('o_theme').value);
   $('o_preset').addEventListener('change', () => {
     const pr = PRESETS[val('o_preset')];
     if (!pr) return;
     $('o_theme').value = pr.theme;
     $('o_theme').dispatchEvent(new Event('input'));
     $('o_theme').dispatchEvent(new Event('change'));
+  });
+  $('selIsoMode').addEventListener('change', async () => {
+    // tốc độ mặc định đổi theo phương tiện, trừ khi người dùng đã tự nhập tốc độ riêng
+    if (Object.values(USUAL_SPEED).includes(val('inSpeed'))) $('inSpeed').value = USUAL_SPEED[val('selIsoMode')];
+    for (const p of allPois()) p.route = p.trip = null;
+    if (state.pois.length && await loadTrips()) renderPoiList();
+  });
+  for (const id of ['o_timing', 'inSpeed']) $(id).addEventListener('change', () => { syncTiming(); renderPoiList(); });
+  // Đổi phong cách thì lấy luôn màu của phong cách đó, trừ khi người dùng đã tự chọn màu riêng
+  $('o_videoLook').addEventListener('change', () => {
+    const theme = $('o_theme'), own = Object.values(VIDEO_LOOKS).map((l) => l.theme);
+    if (val('o_preset') || !own.includes(theme.value.toLowerCase())) return;
+    theme.value = VIDEO_LOOKS[val('o_videoLook')].theme;
+    save();
   });
   for (const id of FIELDS) {
     const el = $(id);
@@ -1847,11 +1926,7 @@ function bind() {
     if (el.tagName === 'TEXTAREA' || ['text', 'number', 'range', 'color'].includes(el.type) || !el.type) el.addEventListener('input', () => { changed(); clearTimeout(bind._s); bind._s = setTimeout(save, 600); });
   }
   $('btnSaveProject').onclick = () => {
-    const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = slug(val('f_title') || 'du-an') + '.json';
-    a.click();
+    saveFile(new Blob([JSON.stringify(snapshot(), null, 1)], { type: 'application/json' }), slug(val('f_title') || 'du-an') + '.json');
     toast('Đã lưu file dự án (không gồm ảnh, video, âm thanh).');
   };
   $('fileProject').onchange = async (e) => {
@@ -1877,7 +1952,10 @@ function bind() {
   });
 }
 
+const syncTiming = () => { $('speedRow').hidden = val('o_timing') !== 'speed'; };
+
 function afterRestore() {
+  syncTiming();
   if (!$('o_style').value) $('o_style').value = 'satellite';
   if (!$('o_orbit').value) $('o_orbit').value = '360';
   if (!$('selProvince').value) $('selProvince').value = 'auto';
@@ -1888,8 +1966,7 @@ function afterRestore() {
     showCenter(state.center);
   } else { centerMarker.remove(); $('inLink').value = ''; }
   resetCornerPreview();
-  document.documentElement.style.setProperty('--accent', val('o_theme'));
-  refreshEditor(); renderPoiList(); renderRoads(); renderRegional(); fitPreview();
+  refreshEditor(); renderPoiList(); renderRoads(); renderRegional(); renderReview(); fitPreview();
   if (!demoActive && !demoPromise) markDirty();
   renderSceneScripts();
   syncStudioUI();
@@ -1907,6 +1984,7 @@ async function main() {
   initEditor();
   bind();
   initAdminSettings({ syncModels: syncAiModelChoices, notify: toast });
+  registerCloudless(maplibregl);
   stage = new Stage($('stageMap'));
   fitPreview();
   await stage.init(val('o_style'), state.center || [106.7009, 10.7769]);

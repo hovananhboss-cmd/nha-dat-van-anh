@@ -48,7 +48,7 @@ function harness(overrides = {}) {
   const stage = { async setStyle() {}, setTheme() {}, setData() {}, map: { setPixelRatio() {}, resize() {} } };
   const builds = [], mixes = [];
   const context = vm.createContext({
-    console: { error: (...args) => errors.push(args) },
+    console: { error: (...args) => errors.push(args), warn() {} },
     document: { getElementById: element, querySelectorAll: nodes, addEventListener() {},
       createElement(tagName) { const node = element('created-' + elements.size); node.tagName = tagName.toUpperCase(); return node; },
       dispatchEvent: (e) => events.push(e.type), documentElement: { style: { setProperty() {} } },
@@ -63,13 +63,21 @@ function harness(overrides = {}) {
     CATS: { school: { label: 'Trường', color: '#fff', icon: '' } },
     LANDMARKS: [], INFRA_LIST: [], PRESETS: {},
     MAP_STYLES: { satellite: { credit: 'OSM', haze: false }, day: { credit: 'OSM', haze: false } },
-    centroid: (points) => points[0], haversine: () => 100, fmtDist: String,
+    centroid: (points) => points[0], haversine: () => 100, poiDistance: () => 100, fmtDist: String, TRAVEL_MODES: { motor_scooter: 'xe máy', auto: 'ô tô' },
+    feature: (type, coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type, coordinates } }),
+    collection: (features = []) => ({ type: 'FeatureCollection', features }), polygonFC: (ring) => ({ type: 'FeatureCollection', features: ring?.length >= 3 ? [ring] : [] }),
+    tripMinutes: () => 3, tripTimes: async () => new Map(), edgeOf: () => [106, 10], unclearName: () => false, polygonArea: () => 130,
+    shortlist: (pois) => pois, pickPois: (pois) => pois.slice(0, 1).map((p) => p.id), reviewProject: () => [], updateStep() {},
+    connectRoad: async () => ({ coords: [[106, 10], [107, 11]], distance: 100, road: true, point: [107, 11] }),
+    pickImagery: async () => ({ wide: 'latest', maxzoom: 19 }), iconSvg: () => '', lookFonts: () => ['600 20px x', '700 20px x', '800 20px x'],
+    fetchPlaceName: async () => 'Phường Thuận Giao, TP. Hồ Chí Minh',
     fetchRoute: async () => ({ coords: [[106, 10], [107, 11]], distance: 100, road: true }),
     buildTimeline: (input) => { builds.push(input); return { duration: 10, scenes: [], applyMap() {}, prepare() {}, drawOverlay() {} }; },
     mixAudio: async (input) => { mixes.push(input); return null; },
+    levelAudio: (buffer) => buffer,
     canExport: () => true, AbortController,
     generateSceneScript: ({ scenes }) => scenes.map(({ sceneKey }) => ({ sceneKey, text: 'Lời mẫu ' + sceneKey })),
-    VIDEO_LOOKS: { signature: { label: 'Dấu ấn' } }, MUSIC_TRACKS: { studio: { label: 'Studio' } },
+    VIDEO_LOOKS: { signature: { label: 'Ánh kim', theme: '#e9b13c' } }, MUSIC_TRACKS: { studio: { label: 'Studio' } },
     initStudioUI() {}, syncStudioUI: () => syncs.push(true),
     ...overrides,
   });
@@ -170,9 +178,9 @@ test('Restore kiểm tra toàn bộ trước mutate, giữ state/UI và tài ngu
     { roadSel: {} }, { roads: [{ name: 'Đường', lines: [] }] },
     { pois: [point('p'), point('p')] },
     { pois: [{ ...point('p'), cat: 'bad' }] }, { roads: [{ name: 'Đường', lines: [[106, 10]] }] },
-    { v: 5 }, { plotEdgesExact: [1] },
+    { v: 7 }, { plotEdgesExact: [1] },
   ]) {
-    assert.throws(() => app.restore({ v: 3, ...invalid }, true), /không hợp lệ/);
+    assert.throws(() => app.restore({ v: 3, ...invalid }, true), /không hợp lệ/, JSON.stringify(invalid));
     assert.deepEqual(plain(app.state), before);
     assert.equal(element('f_title').value, 'Dự án A');
     assert.equal(revoked.length, 0);
@@ -259,6 +267,22 @@ test('Quét chỉ phát va:scan-complete khi dữ liệu được nhận thành 
   fail = false;
   await element('btnScan').onclick();
   assert.deepEqual(events, ['va:scan-complete']);
+});
+
+test('Quét điền tên khu vực nhưng giữ chữ người dùng tự gõ; tắt tuỳ chọn thì không đưa vào video', async () => {
+  const { app, element, builds } = harness({ fetchSurroundings: async () => ({ pois: [point('p')], roads: [], seconds: 1, sources: ['test'] }) });
+  app.bind();
+  app.state.center = [106, 10]; app.state.selected = ['p'];
+  await element('btnScan').onclick();
+  assert.equal(element('f_place').value, 'Phường Thuận Giao, TP. Hồ Chí Minh');
+  await app.ensureBuilt();
+  assert.equal(builds.at(-1).place, 'Phường Thuận Giao, TP. Hồ Chí Minh');
+  element('f_place').value = 'Khu dân cư Thuận Giao';
+  await element('btnScan').onclick();
+  assert.equal(element('f_place').value, 'Khu dân cư Thuận Giao');
+  element('o_place').checked = false; app.markDirty();
+  await app.ensureBuilt();
+  assert.equal(builds.at(-1).place, '');
 });
 
 test('ensureBuilt dùng chung promise và dựng lại snapshot mới khi đổi trong await route', async () => {
@@ -404,13 +428,13 @@ function prepareAi(h) {
   h.element('aiVoiceProvider').value = 'kie'; h.element('aiVoiceModel').value = 'model-voice';
 }
 
-test('v4 lưu look/nhạc/giới tính/tốc độ/OCR và chỉ giữ sceneKey/text, không lưu key/consent/audio', () => {
+test('v5 lưu look/nhạc/giới tính/tốc độ/OCR và chỉ giữ sceneKey/text, không lưu key/consent/audio', () => {
   const { app, element } = harness();
   for (const [id, value] of Object.entries({ o_videoLook: 'garden', musicTrack: 'warm', aiGender: 'male', aiSpeed: '1.15', aiKey: 'text-secret', aiVoiceKey: 'voice-secret' })) element(id).value = value;
   element('aiConsent').checked = true;
   app.state.narration = [{ sceneKey: 'intro:0', text: 'Lời đọc', buffer: { secret: 'audio-data' }, duration: 4, apiKey: 'row-secret' }];
   const saved = plain(app.snapshot());
-  assert.equal(saved.v, 4);
+  assert.equal(saved.v, 6);
   assert.deepEqual(saved.narration, [{ sceneKey: 'intro:0', text: 'Lời đọc' }]);
   assert.equal(saved.fields.musicTrack, 'warm'); assert.equal(saved.fields.o_videoLook, 'garden');
   assert.equal(saved.fields.aiGender, 'male'); assert.equal(saved.fields.aiSpeed, '1.15');
@@ -707,4 +731,26 @@ test('OCR gửi ảnh đã cắt tại máy, vùng lỗi và đổi vùng khi ch
   await h.app.readCornersImage();
   assert.equal(requests.length, 1); assert.equal(requests[0].file, cropped);
   assert.equal(h.app.state.plot.length, 0);
+});
+
+test('Dự án cũ dùng màu đỏ mặc định được đổi sang màu của phong cách; màu tự chọn giữ nguyên', () => {
+  const { app, element } = harness();
+  app.restore({ v: 4, fields: { o_theme: '#e11d48' } });
+  assert.notEqual(element('o_theme').value, '#e11d48');
+  app.restore({ v: 4, fields: { o_theme: '#123456' } });
+  assert.equal(element('o_theme').value, '#123456');
+  app.restore({ v: 5, fields: { o_theme: '#e11d48' } });
+  assert.equal(element('o_theme').value, '#e11d48', 'Dự án mới chọn đỏ thì giữ đỏ');
+});
+
+test('v6: số phút sát thực tế mặc định; ai tự đặt tốc độ riêng thì giữ cách tính cũ; giữ tên tiện ích đã sửa', () => {
+  const { app, element } = harness();
+  app.restore({ v: 5, fields: { inSpeed: '30' } });
+  assert.equal(element('o_timing').value, 'real');
+  app.restore({ v: 5, fields: { inSpeed: '42' } });
+  assert.equal(element('o_timing').value, 'speed'); assert.equal(element('inSpeed').value, '42');
+  app.restore({ v: 6, fields: { o_timing: 'real', inSpeed: '42' }, pois: [{ ...point('a'), renamed: true }] });
+  assert.equal(element('o_timing').value, 'real');
+  assert.equal(plain(app.snapshot()).pois[0].renamed, true);
+  assert.throws(() => app.restore({ v: 6, pois: [{ ...point('a'), renamed: 'có' }] }), /renamed/);
 });

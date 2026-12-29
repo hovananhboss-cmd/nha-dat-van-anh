@@ -1,6 +1,7 @@
 // Đọc tiện ích & tên đường trực tiếp từ ô bản đồ vector OpenFreeMap (cùng máy chủ vẽ bản đồ nền,
 // nên luôn truy cập được khi bản đồ hiện lên). Không cần WebGL, không phụ thuộc Overpass/Photon.
 import { haversine, destPoint, pointToLineDist } from './geo.js';
+import { catOfValue, fixCategory } from './categories.js';
 
 const VT_URL = 'https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2.0.3/+esm';
 const PBF_URL = 'https://cdn.jsdelivr.net/npm/pbf@4.0.1/+esm';
@@ -31,36 +32,9 @@ const lat2y = (lat) => {
   return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** Z);
 };
 
-// subclass (giá trị OSM gốc) -> loại tiện ích của app
-const SUB = {
-  kindergarten: 'kinder', school: 'school', university: 'university', college: 'university',
-  hospital: 'hospital', clinic: 'clinic', doctors: 'clinic',
-  marketplace: 'market', supermarket: 'supermarket', mall: 'mall', department_store: 'mall',
-  bank: 'bank', park: 'park', townhall: 'admin', government: 'admin', courthouse: 'admin', bus_station: 'transport',
-  place_of_worship: 'worship', fuel: 'fuel',
-  pharmacy: 'pharmacy', chemist: 'pharmacy',
-  sports_centre: 'sports', fitness_centre: 'sports', stadium: 'sports', swimming_pool: 'sports',
-  cinema: 'entertain', theatre: 'entertain', water_park: 'entertain',
-  police: 'police', post_office: 'post', convenience: 'convenience',
-  cafe: 'food', restaurant: 'food', hotel: 'hotel',
-};
-
-// Sửa các nhãn OSM hay bị gắn nhầm ở Việt Nam. Trả về null để bỏ điểm.
-export function fixCategory(cat, name) {
-  if (!cat || !name) return null;
-  const n = name.toLowerCase();
-  if ((cat === 'mall' || cat === 'supermarket') && /^chợ(\s|$)/.test(n)) return 'market';
-  if ((cat === 'school' || cat === 'kinder') && /nhà sách|cửa hàng|văn phòng phẩm|book ?store|\bshop\b/.test(n)) return null;
-  if (cat === 'school' && /mầm non|mẫu giáo|nhà trẻ/.test(n)) return 'kinder';
-  if (cat === 'transport' && !/bến xe|nhà ga|^ga\b|sân bay|metro|station|terminal|cảng/.test(n)) return null;
-  if (cat !== 'industrial' && /^(kcn|ccn|khu công nghiệp|cụm công nghiệp)(\s|$)/.test(n)) return null; // VD "KCN VSIP" gắn nhầm là TTTM
-  if (cat === 'industrial' && !/khu công nghiệp|cụm công nghiệp|\bkcn\b|\bccn\b|industrial (park|zone|estate)/.test(n)) return null;
-  return cat;
-}
-
 function poiCat(props) {
   if (props.class === 'railway' && /station|halt/.test(props.subclass || '')) return 'transport';
-  return SUB[props.subclass] || null;
+  return catOfValue(props.subclass);
 }
 
 export function poiSourceId(featureId, x, y, index) {
@@ -82,7 +56,7 @@ async function fetchTile(tpl, x, y, signal) {
   return null;
 }
 
-export async function scanTiles(center, radius, roadRadius, onProgress = () => {}) {
+export async function scanTiles(center, radius, roadRadius, onProgress) {
   const [{ VectorTile, Pbf }, tpl] = await Promise.all([libs(), template()]);
   const r = Math.max(radius, roadRadius);
   const n = destPoint(center, r, 0), s = destPoint(center, r, 180), e = destPoint(center, r, 90), w = destPoint(center, r, 270);
@@ -162,6 +136,5 @@ export async function scanTiles(center, radius, roadRadius, onProgress = () => {
   return {
     pois,
     roads: [...roads.values()].filter((rr) => rr.dist <= roadRadius),
-    stats: { tiles: jobs.length, failed },
   };
 }

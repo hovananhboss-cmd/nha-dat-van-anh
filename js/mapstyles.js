@@ -1,8 +1,8 @@
 // Các mẫu bản đồ tự thiết kế cho video BĐS – dựng trên dữ liệu OpenStreetMap miễn phí của OpenFreeMap
 import { ARTISTIC_THEMES } from './themes-artistic.js';
+import { imagerySources, imageryLayers } from './imagery.js';
 const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 const OMT = { type: 'vector', url: 'https://tiles.openfreemap.org/planet' };
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 const NAME = ['coalesce', ['get', 'name:vi'], ['get', 'name'], ['get', 'name:latin']];
 const z = (...stops) => ['interpolate', ['exponential', 1.6], ['zoom'], ...stops];
@@ -115,25 +115,31 @@ function vectorStyle(kind) {
   return { version: 8, glyphs: GLYPHS, sources: { omt: OMT }, layers: [...baseLayers(T), ...labelLayers(T)] };
 }
 
-// Vệ tinh + đường/tên đường dạng vector rõ nét
-function satelliteStyle(withLabels) {
+// Vệ tinh có chỉnh màu điện ảnh: ảnh thật ở tầm gần, phủ xanh đêm và mạng đường phát sáng khi kể chuyện kết nối.
+// Độ phủ (ms.grade) do stage.js điều khiển theo từng khung; lớp gr-* là phần chỉ hiện khi phủ.
+const ROAD = { 'line-cap': 'round', 'line-join': 'round' };
+function satelliteStyle(withLabels, imagery) {
+  const raster = { 'raster-fade-duration': 0, 'raster-resampling': 'linear' }; // fade 300 ms làm mỗi khung xuất phải chờ thêm
   const style = {
     version: 8,
     glyphs: GLYPHS,
-    sources: { sat: { type: 'raster', tiles: [ESRI], tileSize: 256, maxzoom: 18 }, omt: OMT },
+    sources: { ...imagerySources(imagery), omt: OMT },
     layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': '#1e293b' } },
-      // raster-fade-duration 0: mờ dần 300 ms làm mỗi khung xuất phải chờ thêm (đo: xuất nhanh gần gấp đôi)
-      { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-saturation': 0.1, 'raster-contrast': 0.08, 'raster-brightness-max': 0.85, 'raster-fade-duration': 0 } },
+      { id: 'bg', type: 'background', paint: { 'background-color': '#101a2b' } },
+      ...imageryLayers(imagery, raster),
+      { id: 'gr-veil', type: 'background', paint: { 'background-color': '#071226', 'background-opacity': 0 } },
+      { id: 'gr-minor', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13, filter: cls('minor', 'service', 'tertiary'), layout: ROAD, paint: { 'line-color': '#a9c6ee', 'line-width': z(13, 0.4, 16, 1.6, 19, 5), 'line-opacity': 0 } },
+      { id: 'gr-major-glow', type: 'line', source: 'omt', 'source-layer': 'transportation', filter: cls('secondary', 'primary', 'trunk', 'motorway'), layout: ROAD, paint: { 'line-color': '#ffb65c', 'line-width': z(10, 4, 15, 12, 19, 26), 'line-blur': z(10, 3, 15, 9, 19, 18), 'line-opacity': 0 } },
+      { id: 'gr-major', type: 'line', source: 'omt', 'source-layer': 'transportation', filter: cls('secondary', 'primary', 'trunk', 'motorway'), layout: ROAD, paint: { 'line-color': '#ffe1b0', 'line-width': z(10, 0.7, 15, 2, 19, 6), 'line-opacity': 0 } },
     ],
   };
   if (withLabels) {
     const major = cls('primary', 'trunk', 'motorway', 'secondary', 'tertiary');
+    const halo = { 'text-halo-color': 'rgba(6,12,24,.82)', 'text-halo-width': 1.5, 'text-halo-blur': 0.6 };
     style.layers.push(
-      { id: 'road-major-line', type: 'line', source: 'omt', 'source-layer': 'transportation', filter: cls('primary', 'trunk', 'motorway'), layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffd166', 'line-width': z(10, 1, 15, 3, 19, 8), 'line-opacity': 0.55 } },
-      { id: 'road-name-major', type: 'symbol', source: 'omt', 'source-layer': 'transportation_name', filter: major, layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(12, 11, 16, 15, 19, 20), 'symbol-spacing': 320 }, paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,.85)', 'text-halo-width': 2 } },
-      { id: 'road-name-minor', type: 'symbol', source: 'omt', 'source-layer': 'transportation_name', minzoom: 16, filter: ['!', major], layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': ['Noto Sans Regular'], 'text-size': z(16, 11, 19, 15) }, paint: { 'text-color': '#f1f5f9', 'text-halo-color': 'rgba(0,0,0,.8)', 'text-halo-width': 1.6 } },
-      { id: 'place', type: 'symbol', source: 'omt', 'source-layer': 'place', filter: cls('city', 'town', 'suburb'), maxzoom: 15.5, layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(10, 12, 15, 16), 'text-transform': 'uppercase' }, paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,.8)', 'text-halo-width': 1.8 } },
+      { id: 'road-name-major', type: 'symbol', source: 'omt', 'source-layer': 'transportation_name', filter: major, layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(12, 10, 16, 13, 19, 17), 'symbol-spacing': 420, 'text-letter-spacing': 0.04 }, paint: { 'text-color': '#ffffff', ...halo } },
+      { id: 'road-name-minor', type: 'symbol', source: 'omt', 'source-layer': 'transportation_name', minzoom: 16.4, filter: ['!', major], layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': ['Noto Sans Regular'], 'text-size': z(16, 10, 19, 14), 'symbol-spacing': 420 }, paint: { 'text-color': '#e6edf8', ...halo } },
+      { id: 'place', type: 'symbol', source: 'omt', 'source-layer': 'place', filter: cls('city', 'town', 'suburb'), maxzoom: 15, layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(10, 11, 15, 14), 'text-transform': 'uppercase', 'text-letter-spacing': 0.12 }, paint: { 'text-color': '#dbe6f7', ...halo } },
     );
   }
   return style;
@@ -148,6 +154,6 @@ export const CUSTOM_STYLES = {
   emerald_noir: () => vectorStyle('emerald_noir'),
   black_champagne: () => vectorStyle('black_champagne'),
   day: () => vectorStyle('day'),
-  satellite: () => satelliteStyle(true),
-  satellite_plain: () => satelliteStyle(false),
+  satellite: (imagery) => satelliteStyle(true, imagery),
+  satellite_plain: (imagery) => satelliteStyle(false, imagery),
 };

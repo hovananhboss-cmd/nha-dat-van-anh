@@ -140,7 +140,7 @@ test('F01: wizard, tab bàn phím và bố cục desktop/điện thoại', (t) =
   browser('press', 'ArrowRight');
   assert.equal(evaluate(() => document.querySelector('[data-content-tab][aria-selected=true]').dataset.contentTab), 'style');
   checkScreen();
-  for (const [name, value] of [['✦ Gold', 'gold'], ['◆ Modern', 'modern'], ['⚡ Neon', 'neon']]) {
+  for (const [name, value] of [['Đen vàng', 'gold'], ['Xanh dương', 'modern'], ['Neon', 'neon']]) {
     browser('find', 'role', 'button', 'click', '--name', name, '--exact');
     assert.equal(evaluate(() => document.getElementById('o_preset').value), value);
   }
@@ -205,7 +205,7 @@ test('F03: chỉnh nhanh từ Xuất mở lại bản đồ và giữ mục VN-2
   });
   browser('wait', '--fn', 'document.getElementById("toast").classList.contains("err")');
   assert.equal(evaluate(() => getComputedStyle(document.getElementById('toast')).pointerEvents), 'none', 'Toast không chặn nút chỉnh nhanh');
-  browser('find', 'role', 'button', 'click', '--name', '✏️ Vẽ ranh', '--exact');
+  browser('find', 'role', 'button', 'click', '--name', 'Vẽ ranh', '--exact');
   browser('wait', '--fn', 'document.querySelector("#editorMap canvas").clientWidth === document.getElementById("editorMap").clientWidth');
   assert.equal(evaluate(() => document.querySelector('.wizard-tab[aria-selected=true]').dataset.step), '1');
   assert.equal(evaluate(() => document.getElementById('vnBox').open), false);

@@ -1,5 +1,5 @@
 // Tạo kịch bản lời đọc theo mẫu (không cần AI, không tốn phí)
-import { CATS } from './data.js';
+import { CATS } from './categories.js';
 import { fmtDist } from './geo.js';
 import { poiSub } from './scenes.js';
 
@@ -15,7 +15,7 @@ function poiPhrase(p, speed) {
   return `${p.name} (${sub})`.replace(/(\d),(\d)/g, '$1 phẩy $2');
 }
 
-export function generateScript({ info, pois, roads, tone = 'pro', speedKmh = 30, hasIso }) {
+export function generateScript({ info, pois, roads, tone = 'pro', speedKmh = null }) {
   const title = info.title || 'bất động sản này';
   const addr = info.address ? ` tại ${info.address}` : '';
   const price = info.price ? info.price : '';
@@ -33,7 +33,6 @@ export function generateScript({ info, pois, roads, tone = 'pro', speedKmh = 30,
     if (area || price) L.push(`${area ? 'Diện tích ' + area : ''}${area && price ? ', ' : ''}${price ? 'giá chỉ ' + price : ''}.`);
     if (road) L.push(road);
     if (list.length) L.push(`Xung quanh đầy đủ tiện ích: ${list.join('; ')}.`);
-    if (hasIso) L.push(`Chỉ năm đến mười lăm phút di chuyển là tới trung tâm khu vực.`);
     if (info.legal) L.push(`Pháp lý ${info.legal}, sang tên ngay.`);
     L.push(`Số lượng có hạn, liên hệ ngay ${info.agent || 'em'}${info.phone ? ' số ' + spellPhone(info.phone) : ''} để xem nhà hôm nay!`);
   } else if (tone === 'friendly') {
@@ -55,7 +54,6 @@ export function generateScript({ info, pois, roads, tone = 'pro', speedKmh = 30,
     if (area) L.push(`Diện tích ${area}${info.size ? ', kích thước ' + info.size : ''}${info.direction ? ', hướng ' + info.direction : ''}.`);
     if (road) L.push(road);
     if (list.length) L.push(`Các tiện ích lân cận gồm: ${list.join('; ')}.`);
-    if (hasIso) L.push(`Từ vị trí này, bán kính mười lăm phút di chuyển bao phủ toàn bộ các tiện ích thiết yếu.`);
     if (info.legal) L.push(`Pháp lý: ${info.legal}.`);
     if (price) L.push(`Giá bán ${price}.`);
     L.push(`Quý khách quan tâm vui lòng liên hệ ${info.agent || ''}${info.phone ? ', số điện thoại ' + spellPhone(info.phone) : ''}.`);
@@ -100,7 +98,7 @@ export function describeScriptScenes(scenes) {
   });
 }
 
-export function generateSceneScript({ scenes, info = {}, pois = [], roads = [], tone = 'pro', speedKmh = 30,
+export function generateSceneScript({ scenes, info = {}, pois = [], roads = [], tone = 'pro', speedKmh = null,
   landmarks = [], infra = [], scanRadius } = {}) {
   const descriptors = describeScriptScenes(scenes);
   if (!info || typeof info !== 'object' || Array.isArray(info) ||
@@ -108,7 +106,7 @@ export function generateSceneScript({ scenes, info = {}, pois = [], roads = [], 
     throw new Error('Thông tin bất động sản và danh sách tiện ích, đường, điểm mốc không hợp lệ.');
   }
   if (!Object.hasOwn(TONES, tone)) throw new Error('Phong cách lời đọc không hợp lệ.');
-  if (!Number.isFinite(speedKmh) || speedKmh <= 0) throw new Error('Tốc độ di chuyển phải là số dương.');
+  if (speedKmh !== null && !(Number.isFinite(speedKmh) && speedKmh > 0)) throw new Error('Tốc độ di chuyển phải là số dương.');
   if (scanRadius !== undefined && (!Number.isFinite(scanRadius) || scanRadius < 0)) {
     throw new Error('Bán kính quét phải là số không âm.');
   }

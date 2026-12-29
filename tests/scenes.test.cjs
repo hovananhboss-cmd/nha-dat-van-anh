@@ -4,18 +4,19 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const dataURL = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const modules = Promise.all(['geo', 'overlay', 'data', 'scenes', 'video-looks'].map(name =>
+const modules = Promise.all(['geo', 'overlay', 'categories', 'scenes', 'video-looks', 'icons'].map(name =>
   readFile(path.join(__dirname, '..', 'js', `${name}.js`), 'utf8')
-)).then(async ([geoSource, overlaySource, dataSource, scenesSource, looksSource]) => {
+)).then(async ([geoSource, overlaySource, dataSource, scenesSource, looksSource, iconsSource]) => {
   const geoURL = dataURL(geoSource);
-  const overlayURL = dataURL(overlaySource);
+  const iconsURL = dataURL(iconsSource);
+  const overlayURL = dataURL(overlaySource.replace("'./icons.js'", JSON.stringify(iconsURL)));
   const looksURL = dataURL(looksSource);
   const cats = dataSource.match(/export const CATS = \{[\s\S]*?\n\};/);
   assert.ok(cats, 'Đọc danh mục thật mà không tải tiles/CDN hoặc gọi dịch vụ');
-  const source = scenesSource.replace("'./geo.js'", JSON.stringify(geoURL))
+  const source = scenesSource.replace("'./icons.js'", JSON.stringify(iconsURL)).replace("'./geo.js'", JSON.stringify(geoURL))
     .replace("'./overlay.js'", JSON.stringify(overlayURL))
     .replace("'./video-looks.js'", JSON.stringify(looksURL))
-    .replace("'./data.js'", JSON.stringify(dataURL(cats[0])));
+    .replace("'./categories.js'", JSON.stringify(dataURL(cats[0])));
   return { ...await import(geoURL), ...await import(overlayURL), ...await import(looksURL), ...await import(dataURL(source)) };
 });
 
@@ -258,7 +259,7 @@ test('Radar cả hai mode dùng bán kính chọn cho vòng, nhãn và khung cam
       near(Math.max(...ring.map(ll => geo.haversine(S.center, ll))), expected, 1e-5);
     }
     const wide = sc.cam(mode === 'radar' ? 1 : 0.5);
-    const pad = { top: 1920 * 0.2, bottom: 1920 * 0.45, left: 1080 * 0.12, right: 1080 * 0.12 };
+    const pad = mode === 'radar' ? { top: 1920 * 0.2, bottom: 1920 * 0.45, left: 1080 * 0.12, right: 1080 * 0.12 } : { top: 1920 * 0.18, bottom: 1920 * 0.3, left: 1080 * 0.05, right: 1080 * 0.05 };
     const fitted = S.stage.map.cameraForBounds(geo.bboxOf(geo.circlePolygon(S.center, expected, 24)), { padding: pad, maxZoom: 17 });
     near(wide.zoom, fitted.zoom);
   }
@@ -385,7 +386,7 @@ test('Canvas 7 mẫu × 3 khung × clean: mọi cảnh vẽ hữu hạn, không 
       if (clean) for (const forbidden of [S.info.title, S.info.price, S.info.agent, S.info.phone, S.script]) {
         assert.ok(!texts.some(text => text.includes(forbidden)), `${id}: clean không chứa ${forbidden}`);
       }
-      if (clean) assert.ok(!texts.includes('ĐƯỜNG CHÍNH') && !texts.includes('Đường chính'), 'Chỉ ẩn tiêu đề chương, giữ tag tiện ích');
+      if (clean) assert.ok(!texts.includes('01') && !texts.includes('ĐƯỜNG CHÍNH GẦN NHẤT'), 'Ẩn tiêu đề chương và đầu mục, giữ tag tiện ích');
       return commands;
     };
     const expected = times.map(capture);
@@ -504,7 +505,7 @@ test('Thẻ 7 dòng của các mẫu mới nằm trong canvas ở cả ba tỉ l
     const timeline = geo.buildTimeline(S), sc = timeline.scenes.find(s => s.name === 'plot'), time = sc.start + sc.dur * 0.65;
     const { ctx, commands } = renderContext();
     timeline.applyMap(time); timeline.drawOverlay(ctx, ...aspect, time);
-    const heading = commands.findIndex(c => c[0] === 'fillText' && c[1] === 'THÔNG TIN BẤT ĐỘNG SẢN');
+    const heading = commands.findIndex(c => c[0] === 'fillText' && ['GIÁ BÁN', 'THÔNG TIN BẤT ĐỘNG SẢN'].includes(c[1]));
     assert.ok(heading >= 0);
     const credit = commands.findIndex((c, i) => i > heading && c[0] === 'fillText' && c[1] === S.credit);
     for (const command of commands.slice(heading, credit).filter(c => c[0] === 'fillText')) {
@@ -603,4 +604,21 @@ test('Đổi tập cảnh bỏ qua lời đọc không còn khớp; lời nháp 
   S.narration = [];
   const legacy = geo.buildTimeline(S);
   near(legacy.duration, 1000.3);
+});
+
+test('Tên khu vực hiện lớn ở cảnh mở đầu cả khi bật Video sạch, tan trước khi thấy lô đất, không lặp ở cảnh khác', async () => {
+  const geo = await modules, scenes = geo;
+  for (const aspect of ASPECTS) {
+    const S = { ...fixture(geo, { aspect }), place: 'Phường Thuận Giao, TP. Hồ Chí Minh' };
+    const timeline = scenes.buildTimeline(S);
+    const intro = timeline.scenes.find((s) => s.name === 'intro');
+    const textsAt = (t) => { const c = renderContext(); timeline.applyMap(t); timeline.drawOverlay(c.ctx, aspect[0], aspect[1], t); return c.texts; };
+    const mid = textsAt(intro.start + intro.dur * 0.4);
+    for (const text of ['PHƯỜNG', 'THUẬN GIAO', 'TP. Hồ Chí Minh']) assert.ok(mid.includes(text), text);
+    assert.ok(!textsAt(intro.start + intro.dur * 0.65).includes('THUẬN GIAO'));
+    for (const s of timeline.scenes.slice(1)) assert.ok(!textsAt(s.start + s.dur * 0.4).includes('THUẬN GIAO'), s.name);
+    const none = scenes.buildTimeline(fixture(geo, { aspect }));
+    const c = renderContext(); none.applyMap(1); none.drawOverlay(c.ctx, aspect[0], aspect[1], 1);
+    assert.ok(!c.texts.includes('THUẬN GIAO'));
+  }
 });

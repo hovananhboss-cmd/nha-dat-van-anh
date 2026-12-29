@@ -14,7 +14,7 @@ Công cụ tạo **video giới thiệu vị trí lô đất / căn nhà và ti�
 | 1. Vị trí & ranh đất | Dán link Google Maps / toạ độ / tìm địa chỉ · kéo ghim chỉnh vị trí · **vẽ ranh lô đất** bằng cách chạm từng góc trên ảnh vệ tinh · **nhập toạ độ VN-2000 trên sổ đỏ** (tự đổi sang GPS theo kinh tuyến trục từng tỉnh) · diện tích và chiều dài các cạnh tính đúng theo số trên sổ |
 | 2. Tiện ích xung quanh | Tự quét trường học, bệnh viện, chợ, siêu thị, TTTM, công viên, ngân hàng, **hành chính – UBND**, **khu công nghiệp**, bến xe/ga… trong bán kính 1–8 km · chọn tối đa 10 · thêm điểm còn thiếu bằng tay · **đường gần nhất**: tối đa 3 **đường chính** (làm nổi bật + vẽ đường nối từ lô đất) và 3 **đường phụ** (vẽ mảnh) · **kết nối vùng**: đường đi tới các điểm mốc lớn (Thủ Dầu Một, Trung tâm TP.HCM, Tân Sơn Nhất, Long Thành, Cát Lái… hoặc tự thêm) · **hạ tầng đang thi công**: Cao tốc TP.HCM – Thủ Dầu Một – Chơn Thành, Vành đai 3, Vành đai 4 · **vùng 5–10–15 phút** di chuyển |
 | 3. Nội dung · Thông tin | Giá, diện tích, kích thước, kết cấu, hướng, pháp lý, điểm nổi bật, tên + SĐT môi giới · tối đa 6 ảnh + 3 video ngắn |
-| 3. Nội dung · Phong cách | **7 kiểu chữ và đồ hoạ có thẻ xem mẫu**: Dấu ấn, Cực quang, Tạp chí, Tinh giản, Nhà vườn, Nhịp phố, Bản vẽ; thay bố cục, thẻ và phông, độc lập với kiểu bản đồ · **Mẫu bản đồ**: Vệ tinh + tên đường, Vệ tinh không chữ, Đêm, Ngày và các theme nghệ thuật · **bộ màu đồng bộ** (Sang trọng đen – vàng, Hiện đại xanh, Neon) · **flycam 360° / 180° / 90°** hoặc không xoay · khối 3D và kích thước cạnh |
+| 3. Nội dung · Phong cách | **7 kiểu chữ và đồ hoạ có thẻ xem mẫu**: Ánh kim, Cực quang, Tạp chí, Tinh giản, Nhà vườn, Nhịp phố, Bản vẽ; thay bố cục, thẻ và phông, độc lập với kiểu bản đồ · **Mẫu bản đồ**: Vệ tinh + tên đường, Vệ tinh không chữ, Đêm, Ngày và các theme nghệ thuật · **bộ màu đồng bộ** (Sang trọng đen – vàng, Hiện đại xanh, Neon) · **flycam 360° / 180° / 90°** hoặc không xoay · khối 3D và kích thước cạnh |
 | 3. Nội dung · Âm thanh | Kịch bản mẫu hoặc AI **theo từng cảnh**, lời ngắn theo thời lượng, sửa/viết lại/nghe/tạo lại giọng từng cảnh · **giọng nam/nữ** qua nguồn AI tuỳ chọn · thu âm hoặc tải giọng riêng · **10 bản nhạc tự tổng hợp**, có nhịp và mô tả, nghe thử/dừng, hoặc tải nhạc của bạn · SFX · video kéo dài đúng cảnh có giọng đọc |
 | Video sạch | Bật mặc định: video **chỉ hiện lô đất, diện tích và tiện ích** – không tiêu đề, giá, "liên hệ xem nhà", số điện thoại hay phụ đề. Bỏ chọn trong tab Phong cách nếu muốn hiện đầy đủ. |
 | 4. Xuất | Xem trước, tua · xuất MP4 · tải ảnh bìa · lưu / mở dự án (file .json) |
@@ -23,7 +23,7 @@ Công cụ tạo **video giới thiệu vị trí lô đất / căn nhà và ti�
 
 1. Camera **lao thẳng từ trên cao** xuống lô đất
 2. **Nhìn thẳng xuống lô đất**: ranh đất phát sáng, chiều dài từng cạnh, diện tích, tên đường xung quanh
-3. **Flycam** bay quanh lô đất (khối 3D phát sáng)
+3. **Flycam** bay quanh lô đất (tường sáng quanh ranh đất)
 4. **Đường chính**: vẽ đường nối từ lô đất tới từng đường chính đã chọn
 5. **Radar quét** theo bán kính tiện ích – tiện ích hiện lên khi tia quét đi qua
 6. **Dẫn đường tới lần lượt từng tiện ích**: đường neon chạy, thanh thông tin cạnh dưới đếm khoảng cách và số phút
@@ -63,7 +63,9 @@ AI đã được kiểm thử bằng phản hồi giả lập theo contract nhà
 - **Toạ độ sổ đỏ (VN-2000)**: ở bước 1 mở mục "📜 Nhập toạ độ từ sổ đỏ", dán bảng toạ độ, mỗi dòng `X  Y` (VD: `1210022,957  605979,2481`). Hiểu cả số kiểu `1180081,47` và `1.180.081,47`; điểm cuối trùng điểm đầu tự bỏ. Định vị căn nhà trước để app **tự dò kinh tuyến trục** (hoặc chọn tỉnh / gõ KTT in trên sơ đồ thửa). Bấm **Đọc toạ độ** rồi **Dùng làm lô đất**.
 - **Đường gần nhất**: bấm vào tên đường để đổi lần lượt ☆ chưa chọn → ⭐ chính → ➖ phụ → bỏ chọn.
 - **Thiếu tiện ích**: dữ liệu lấy từ OpenStreetMap nên có thể thiếu một số điểm mới. Chọn **➕ Thêm tiện ích** rồi chạm lên bản đồ để thêm.
-- **Số phút** được ước tính từ quãng đường thực tế chia cho tốc độ ở bước 2 (mặc định 30 km/h).
+- **Số phút** tính sát thực tế theo từng loại đường và chỗ rẽ lúc đường bình thường, chưa gồm kẹt xe giờ cao điểm. Muốn tự đặt, chọn “Theo tốc độ tự đặt” ở cuối bước 2.
+- **Gợi ý tiện ích** ưu tiên nơi đi nhanh và tên rõ ràng. Tên bản đồ ghi sai thì bấm nút bút chì cạnh tiện ích đã chọn để sửa.
+- Bước 4 có mục **kiểm tra trước khi xuất**: diện tích nhập khác ranh, tiện ích cần xác minh, đường đi mới là ước tính, video quá dài…
 - Dự án tự lưu trên trình duyệt. Riêng ảnh, video và âm thanh tải lên không lưu được, nên khi mở lại cần tải lên lại.
 - Có thể mở [dự án mẫu VN-2000](samples/du-an-mau-van-anh.json) để thử đọc và kiểm tra ranh từ tọa độ mẫu; file không chứa ảnh sổ, khóa API, tiện ích hay tuyến đường giả. Hãy quét lại tiện ích và đối chiếu số liệu trước khi dùng video.
 - Các nút **Chỉnh nhanh** cạnh preview đưa về bản đồ ở bước Vị trí. Có thể dùng phím mũi tên trái/phải, Home/End để đổi tab khi tab đang được chọn.
@@ -101,12 +103,12 @@ Chạy thử trên máy: trong thư mục dự án, chạy `python -m http.serve
 
 - Bản đồ: [MapLibre GL JS](https://maplibre.org), dữ liệu vector [OpenFreeMap](https://openfreemap.org) (OpenMapTiles) với mẫu bản đồ tự thiết kế (`js/mapstyles.js`), ảnh vệ tinh Esri World Imagery (Esri, Maxar, Earthstar Geographics)
 - Tiện ích: [OpenStreetMap](https://www.openstreetmap.org) đọc từ ô bản đồ OpenFreeMap (chính), [Photon](https://photon.komoot.io) (phụ), Nominatim (khu công nghiệp, tìm địa chỉ)
-- Đường đi: OSRM · Vùng thời gian: Valhalla (FOSSGIS)
+- Đường đi: Valhalla (FOSSGIS) theo phương tiện đã chọn, OSRM dự phòng · Vùng thời gian: Valhalla (FOSSGIS)
 - Đổi VN-2000 → WGS84: [proj4js](https://github.com/proj4js/proj4js) (7 tham số theo QĐ 05/2007/QĐ-BTNMT)
 - Bảng màu 32 theme nghệ thuật: [MapToPoster JS](https://github.com/dimartarmizi/map-to-poster) (MIT, © 2026 MapToPoster JS Contributors) – xem `js/themes-artistic.js`. Mẫu Đen champagne dựa trên bảng màu [Protomaps basemaps](https://github.com/protomaps/basemaps) (BSD-3-Clause)
 - Xuất video: WebCodecs + [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) · Nhạc nền và SFX: tổng hợp bằng Web Audio (`js/sound.js`)
 
-Video có dòng ghi công bản đồ nhỏ ở góc dưới (© OpenStreetMap, ảnh vệ tinh, OSRM…) theo yêu cầu giấy phép dữ liệu, vui lòng giữ lại.
+Video có dòng ghi công bản đồ nhỏ ở góc dưới (© OpenStreetMap, ảnh vệ tinh, Valhalla/OSRM…) theo yêu cầu giấy phép dữ liệu, vui lòng giữ lại.
 Các máy chủ OSRM, Valhalla, Nominatim, Photon là dịch vụ cộng đồng dành cho sử dụng vừa phải. Nếu sau này bạn làm số lượng rất lớn, nên chuyển sang dịch vụ trả phí hoặc tự dựng máy chủ.
 Ảnh vệ tinh Esri: điều khoản mới của Esri yêu cầu ứng dụng có thu tiền dùng khoá ArcGIS – nên đăng ký khoá nếu làm video thương mại.
 
@@ -118,7 +120,10 @@ css/app.css       giao diện
 js/app.js         điều khiển giao diện, lưu dự án, xem trước, tính sẵn đường đi
 js/studio-ui.js   wizard bốn bước, tab nội dung, preset nhanh và tóm tắt preview
 js/geo.js         toạ độ, đọc link Google Maps, VN-2000, đo diện tích
-js/data.js        danh mục & quét tiện ích, khu công nghiệp, đường đi, vùng thời gian, tìm địa chỉ
+js/categories.js  danh mục tiện ích, lọc nhãn bản đồ gắn nhầm
+js/advisor.js     gợi ý tiện ích và kiểm tra trước khi xuất
+js/routing.js     tìm đường, thời gian đi, vùng 5–10–15 phút
+js/data.js        quét tiện ích, khu công nghiệp, tìm địa chỉ
 js/tiles.js       đọc tiện ích & tên đường trực tiếp từ ô bản đồ OpenFreeMap
 js/mapstyles.js   bộ dựng mẫu bản đồ (Vệ tinh / Đêm / Ngày / bảng tối / theme nghệ thuật)
 js/themes-artistic.js  32 bảng màu nghệ thuật (MapToPoster JS, MIT)

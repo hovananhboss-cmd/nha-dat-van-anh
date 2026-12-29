@@ -307,18 +307,18 @@ test('AI giữ lỗi nhà cung cấp khi tạo subset, không trả mẫu giả 
   assertClean(invalid);
 });
 
-test('AI dùng tốc độ caller để tạo dữ kiện thời gian ước tính, không lấy mặc định khi tạo riêng cảnh', async () => {
+test('AI dùng tốc độ người dùng tự đặt; không đặt thì để null cho số phút theo thời gian thật của tuyến', async () => {
   const h = harness((url, init) => {
     const data = JSON.parse(JSON.parse(init.body).input[1].content[0].text);
     return kie({ scenes: data.scenes.map(({ sceneKey, sourceText }) => ({ sceneKey, text: sourceText })) });
   });
-  h.context.poiSub = (poi, speedKmh) => `${poi.route.distance} m · ${Math.max(1, Math.round(poi.route.distance / 1000 / speedKmh * 60))} phút`;
+  h.context.poiSub = (poi, speedKmh) => `${poi.route.distance} m · ${speedKmh === null ? 'thật' : Math.round(poi.route.distance / 1000 / speedKmh * 60)} phút`;
   const input = { ...sceneInput, scenes: [{ name: 'intro', dur: 3 }, { name: 'poi', dur: 10 }],
     pois: [{ name: 'Chợ A', route: { distance: 1500, road: true } }], targetSceneKey: 'poi:0' };
   const slow = await h.generateAiSceneScript({ ...input, speedKmh: 15 });
   const normal = await h.generateAiSceneScript(input);
   assert.match(slow[0].text, /1500 m.*6 phút/);
-  assert.match(normal[0].text, /1500 m.*3 phút/);
+  assert.match(normal[0].text, /1500 m.*thật phút/);
   assertClean(h);
 });
 

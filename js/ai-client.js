@@ -287,7 +287,7 @@ export async function requestStructuredText({ provider, apiKey, model, messages,
 
 /** targetSceneKey chọn một cảnh từ timeline đầy đủ, giữ nguyên chỉ số nguồn và chỉ gửi lời của cảnh đó. */
 export async function generateAiSceneScript({ provider, model, apiKey, scenes, targetSceneKey, info, pois, roads, tone = 'pro',
-  speedKmh = 30, landmarks = [], infra = [], scanRadius, signal } = {}) {
+  speedKmh = null, landmarks = [], infra = [], scanRadius, signal } = {}) {
   const allDescriptors = describeScriptScenes(scenes);
   if (!allDescriptors.length) throw new Error('Chưa có cảnh để viết kịch bản AI.');
   const descriptors = targetSceneKey === undefined ? allDescriptors : allDescriptors.filter(({ sceneKey }) => sceneKey === targetSceneKey);

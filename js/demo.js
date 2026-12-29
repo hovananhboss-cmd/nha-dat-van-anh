@@ -50,12 +50,12 @@ export function createDemoProject(convert = vn2000ToWgs84) {
       price: '', rooms: '', direction: '', extra: '', agent: '', phone: '',
     },
     opts: {
-      theme: '#d4af37', mono: false, pace: 1, mode: 'flyover', speedKmh,
+      theme: '#e9b13c', mono: false, pace: 1, mode: 'flyover', speedKmh,
       showDims: true, subtitles: false, radius: 1000, orbit: 90, clean: true,
     },
     // Caller chọn style cho stage; giữ nhãn minh họa trong ghi công cả khi video sạch.
     credit: '© OpenStreetMap · © Esri · Dữ liệu minh họa',
-    haze: '#cfe0f2', plotArea, plotEdges, media: [],
+    haze: '#0a1730', plotArea, plotEdges, media: [],
     script: 'Dữ liệu minh họa. Ranh lô đất dùng tọa độ mẫu VN-2000 để kiểm thử, ba tiện ích là giả lập. '
       + 'Các đường nối được tạo tại máy, không phải tuyến giao thông hay chỉ dẫn thực tế.',
   };

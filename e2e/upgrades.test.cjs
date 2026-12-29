@@ -126,7 +126,7 @@ test('U01: bảy kiểu video đồng bộ, mười nhạc nền và nghe thử 
   h.checkRuntime();
 });
 
-test('U02: tạo kịch bản theo cảnh offline, sửa một dòng và lưu v4', (t) => {
+test('U02: tạo kịch bản theo cảnh offline, sửa một dòng và lưu v6', (t) => {
   const h = createHarness(t, 'studio-u02');
   h.open();
   h.loadProject(project());
@@ -139,7 +139,7 @@ test('U02: tạo kịch bản theo cảnh offline, sửa một dòng và lưu v4
   const edited = 'Lời đọc QA đã chỉnh sửa, không dùng AI.';
   h.browser('fill', '#sceneScripts > :first-child textarea', edited);
   const saved = h.waitStored(`saved.narration[0]?.text === ${JSON.stringify(edited)}`);
-  assert.equal(saved.v, 4);
+  assert.equal(saved.v, 6);
   assert.equal(saved.narration[0].text, edited);
   assert.equal(h.evaluate(() => document.querySelector('#sceneScripts textarea').value), edited);
   assert.equal(Object.hasOwn(saved.fields, 'aiKey'), false);

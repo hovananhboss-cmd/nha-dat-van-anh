@@ -49,7 +49,53 @@ function validateAudioBuffer(buffer, label) {
   }
 }
 
+// Mức nhạc theo thời gian (0..1): vào/ra êm và tự hạ còn DUCK khi có lời đọc, hết lời thì lên lại.
+const DUCK = 0.4, DUCK_IN = 0.25, DUCK_OUT = 0.6;
+export function musicEnvelope(duration, spoken = []) {
+  const attack = Math.min(0.8, duration / 2), release = Math.max(attack, duration - 1.8);
+  const blocks = [];
+  for (const [start, end] of spoken.filter(([a, b]) => b > a && a < duration).sort((a, b) => a[0] - b[0])) {
+    const last = blocks.at(-1);
+    // Khoảng nghỉ ngắn giữa hai câu: giữ nhạc nhỏ, tránh phập phồng
+    if (last && start - last[1] < DUCK_IN + DUCK_OUT + 0.4) last[1] = Math.max(last[1], end);
+    else blocks.push([start, end]);
+  }
+  const ramp = (t, a, b) => (b <= a ? +(t >= b) : Math.min(1, Math.max(0, (t - a) / (b - a))));
+  const level = (t) => {
+    const fade = Math.min(ramp(t, 0, attack), 1 - ramp(t, release, duration));
+    let duck = 1;
+    for (const [a, b] of blocks) duck = Math.min(duck, 1 - (1 - DUCK) * Math.min(ramp(t, a - DUCK_IN, a), 1 - ramp(t, b, b + DUCK_OUT)));
+    return fade * duck;
+  };
+  const times = [0, attack, release, duration, ...blocks.flatMap(([a, b]) => [a - DUCK_IN, a, b, b + DUCK_OUT])]
+    .filter((t) => t >= 0 && t <= duration);
+  return [...new Set(times)].sort((a, b) => a - b).map((t) => [t, t === duration ? 0 : level(t)]);
+}
+
 // narration dùng mốc start tuyệt đối của từng cảnh, không cộng voiceDelay; voice cũ vẫn dùng voiceDelay.
+// Đưa âm lượng cả bài về mức quen thuộc của mạng xã hội (khoảng -16 LUFS) rồi chặn đỉnh mềm, để video không bị nhỏ tiếng.
+export function levelAudio(buffer, target = -16) {
+  if (!buffer?.getChannelData) return buffer;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const block = Math.max(1, Math.round(buffer.sampleRate * 0.4)), powers = [];
+  for (let from = 0; from + block <= buffer.length; from += block) {
+    let sum = 0;
+    for (const data of channels) for (let i = from; i < from + block; i++) sum += data[i] * data[i];
+    powers.push(sum / block);
+  }
+  const mean = (list) => list.reduce((a, b) => a + b, 0) / Math.max(1, list.length);
+  const loud = powers.filter((p) => p > 1e-6); // bỏ khoảng lặng
+  const kept = loud.filter((p) => p > mean(loud) * 0.1);
+  if (!kept.length) return buffer;
+  const gain = Math.min(6, Math.max(0.5, 10 ** ((target - 10 * Math.log10(mean(kept))) / 20)));
+  const knee = 0.68, room = 0.88 - knee; // chừa ~1 dB cho phần nén AAC
+  for (const data of channels) for (let i = 0; i < data.length; i++) {
+    const v = data[i] * gain, size = Math.abs(v);
+    data[i] = size <= knee ? v : Math.sign(v) * (knee + room * Math.tanh((size - knee) / room));
+  }
+  return buffer;
+}
+
 export async function mixAudio({ voice, music, duration, voiceDelay = 0.5, musicVolume = 0.35, voiceVolume = 1, bgm = false, sfx = null, musicTrack = 'studio', narration = [] }) {
   if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('Thời lượng âm thanh phải là số dương hữu hạn.');
   for (const [label, value] of [['Độ trễ giọng đọc', voiceDelay], ['Âm lượng nhạc', musicVolume], ['Âm lượng giọng đọc', voiceVolume]]) {
@@ -81,12 +127,12 @@ export async function mixAudio({ voice, music, duration, voiceDelay = 0.5, music
     src.buffer = background;
     src.loop = true;
     const g = ctx.createGain();
-    const base = musicVolume * (hasVoice ? 0.55 : 1) * (music ? 1 : 2.5);
-    const attack = Math.min(0.8, duration / 2);
-    g.gain.setValueAtTime(0, 0);
-    g.gain.linearRampToValueAtTime(base, attack);
-    g.gain.setValueAtTime(base, Math.max(attack, duration - 1.8));
-    g.gain.linearRampToValueAtTime(0, duration);
+    const base = musicVolume * (music ? 1 : 2.5);
+    const spoken = [...(voice ? [{ buffer: voice, start: voiceDelay }] : []), ...narration]
+      .map(({ buffer, start }) => [start, start + buffer.length / buffer.sampleRate]);
+    const [first, ...points] = musicEnvelope(duration, spoken);
+    g.gain.setValueAtTime(base * first[1], first[0]);
+    for (const [time, level] of points) g.gain.linearRampToValueAtTime(base * level, time);
     src.connect(g).connect(ctx.destination);
     src.start(0);
   }

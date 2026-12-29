@@ -14,8 +14,8 @@ const scenesSource = readFileSync(path.join(__dirname, '..', 'js', 'scenes.js'),
   .replace(/^export /gm, '');
 
 async function sceneHarness() {
-  const { fmtDist } = await geo;
-  const { poiSub } = runInNewContext(`${scenesSource}\n;({ poiSub });`, { fmtDist });
+  const { fmtDist, tripMinutes } = await geo;
+  const { poiSub } = runInNewContext(`${scenesSource}\n;({ poiSub });`, { fmtDist, tripMinutes });
   return runInNewContext(`${source}\n;({ generateSceneScript, describeScriptScenes });`, { fmtDist, poiSub, CATS: {} });
 }
 

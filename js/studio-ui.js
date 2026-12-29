@@ -29,6 +29,19 @@ function notify(message, error = false) {
   notify.timer = setTimeout(() => { box.className = 'toast'; }, 3800);
 }
 
+// Phím mũi tên, Home, End di chuyển trong một nhóm nút (tab, thẻ phong cách)
+function roveKeys(button, group, choose, { vertical = false } = {}) {
+  button.addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, ...(vertical ? { ArrowDown: 1, ArrowUp: -1 } : {}) }[event.key];
+    if (!step && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    const buttons = [...group()];
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (buttons.indexOf(button) + step + buttons.length) % buttons.length;
+    buttons[next].focus();
+    choose(buttons[next]);
+  });
+}
+
 function makePanel(step) {
   const panel = document.createElement('div');
   panel.className = 'wizard-panel';
@@ -95,7 +108,7 @@ function moveStepDetails() {
   action.className = 'wizard-actions';
   action.setAttribute('role', 'group');
   action.setAttribute('aria-label', 'Điều hướng bước');
-  action.innerHTML = '<button class="ghost" type="button" id="wizardPrev">← Quay lại</button><span class="wizard-step-title" id="wizardStepTitle"></span><button class="primary" type="button" id="wizardNext">Tiếp theo →</button>';
+  action.innerHTML = '<button type="button" id="wizardPrev">Quay lại</button><span class="sr-only" id="wizardStepTitle"></span><button class="primary" type="button" id="wizardNext">Tiếp theo</button>';
   root.appendChild(action);
 
   const scan = $('btnScan');
@@ -105,7 +118,7 @@ function moveStepDetails() {
     scanAction.className = 'step-action';
     if (radiusLabel) scanAction.appendChild(radiusLabel);
     scanAction.appendChild(scan);
-    step1.querySelector('.body')?.appendChild(scanAction);
+    action.insertBefore(scanAction, $('wizardNext')); // nút chính của bước 1 luôn nằm ở chân bảng
   }
   addQuickChoices();
   bindCatalogChoices();
@@ -122,11 +135,11 @@ function addQuickChoices() {
   if (!styleBody) return;
   const look = document.createElement('div');
   look.className = 'quick-choice';
-  look.innerHTML = '<span class="quick-label">Bộ màu nhanh</span><button type="button" data-look="gold">✦ Gold</button><button type="button" data-look="modern">◆ Modern</button><button type="button" data-look="neon">⚡ Neon</button>';
+  look.innerHTML = '<span class="quick-label">Bộ màu nhanh</span><button type="button" data-look="gold"><span class="swatch" style="--a:#17130a;--b:#d4af37"></span>Đen vàng</button><button type="button" data-look="modern"><span class="swatch" style="--a:#ffffff;--b:#2563eb"></span>Xanh dương</button><button type="button" data-look="neon"><span class="swatch" style="--a:#0f172a;--b:#22d3ee"></span>Neon</button>';
   styleBody.insertBefore(look, styleBody.firstChild);
   const aspect = document.createElement('div');
   aspect.className = 'quick-choice';
-  aspect.innerHTML = '<span class="quick-label">Khung hình</span><button type="button" data-aspect="9:16">9:16</button><button type="button" data-aspect="16:9">16:9</button><button type="button" data-aspect="1:1">1:1</button>';
+  aspect.innerHTML = '<span class="quick-label">Khung hình</span><button type="button" data-aspect="9:16"><span class="aspect-shape" style="--w:11px;--h:18px"></span>9:16</button><button type="button" data-aspect="16:9"><span class="aspect-shape" style="--w:20px;--h:12px"></span>16:9</button><button type="button" data-aspect="1:1"><span class="aspect-shape" style="--w:15px;--h:15px"></span>1:1</button>';
   styleBody.insertBefore(aspect, styleBody.firstChild);
   const videoLook = document.createElement('div');
   videoLook.className = 'quick-choice video-look-choices';
@@ -155,19 +168,11 @@ function addQuickChoices() {
     button.append(canvas, title, caption);
     videoLook.appendChild(button);
     const ctx = canvas.getContext('2d');
-    if (ctx) drawVideoLookPreview(ctx, canvas.width, canvas.height, resolveVideoLook(id));
+    const paint = () => drawVideoLookPreview(ctx, canvas.width, canvas.height, resolveVideoLook(id));
+    if (ctx) { paint(); document.fonts?.ready?.then(paint); } // vẽ lại khi phông của mẫu tải xong
     else notify('Không thể vẽ mẫu phong cách. Hãy dùng danh sách phong cách bên dưới.', true);
     button.addEventListener('click', () => chooseValue('o_videoLook', id));
-    button.addEventListener('keydown', (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const buttons = [...videoLook.querySelectorAll('[data-video-look]')];
-      const index = buttons.indexOf(button);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
-        : (index + (['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next].focus();
-      chooseValue('o_videoLook', buttons[next].dataset.videoLook);
-    });
+    roveKeys(button, () => videoLook.querySelectorAll('[data-video-look]'), (next) => chooseValue('o_videoLook', next.dataset.videoLook), { vertical: true });
   }
   styleBody.insertBefore(videoLook, styleBody.firstChild);
   for (const button of look.querySelectorAll('[data-look]')) button.addEventListener('click', () => chooseValue('o_preset', button.dataset.look));
@@ -254,15 +259,7 @@ function bindNavigation() {
   for (const tab of document.querySelectorAll('.wizard-tab')) {
     tab.id = `studio-tab-${tab.dataset.step}`;
     tab.addEventListener('click', () => updateStep(Number(tab.dataset.step)));
-    tab.addEventListener('keydown', (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const tabs = [...document.querySelectorAll('.wizard-tab')];
-      const index = tabs.indexOf(tab);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      tabs[next].focus();
-      updateStep(Number(tabs[next].dataset.step));
-    });
+    roveKeys(tab, () => document.querySelectorAll('.wizard-tab'), (next) => updateStep(Number(next.dataset.step)));
   }
   $('wizardPrev')?.addEventListener('click', () => updateStep(currentStep - 1));
   $('wizardNext')?.addEventListener('click', () => {
@@ -291,15 +288,7 @@ function canAdvance() {
 function bindContentTabs() {
   for (const tab of document.querySelectorAll('[data-content-tab]')) {
     tab.addEventListener('click', () => updateContentTab(tab.dataset.contentTab));
-    tab.addEventListener('keydown', (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const tabs = [...document.querySelectorAll('[data-content-tab]')];
-      const index = tabs.indexOf(tab);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      tabs[next].focus();
-      updateContentTab(tabs[next].dataset.contentTab);
-    });
+    roveKeys(tab, () => document.querySelectorAll('[data-content-tab]'), (next) => updateContentTab(next.dataset.contentTab));
   }
 }
 
@@ -316,12 +305,11 @@ function updateContentTab(id) {
     const active = panel.dataset.contentPanel === id;
     panel.hidden = !active;
     panel.classList.toggle('is-active', active);
-    panel.querySelectorAll('details.step').forEach((detail) => { detail.open = true; });
   }
   requestAnimationFrame(() => api.fitPreview?.());
 }
 
-function updateStep(step, focus = true) {
+export function updateStep(step, focus = true) {
   if (!ready && !panels.size) return;
   const next = Math.max(1, Math.min(4, step));
   currentStep = next;
@@ -329,10 +317,6 @@ function updateStep(step, focus = true) {
     const active = number === currentStep;
     panel.hidden = !active;
     panel.classList.toggle('is-active', active);
-    panel.querySelectorAll('details.step').forEach((detail) => {
-      const contentPanel = detail.closest('[data-content-panel]');
-      detail.open = active && (!contentPanel || !contentPanel.hidden);
-    });
   }
   for (const tab of document.querySelectorAll('.wizard-tab')) {
     const active = Number(tab.dataset.step) === currentStep;
@@ -343,14 +327,19 @@ function updateStep(step, focus = true) {
   const progress = $('wizardProgress');
   if (progress) {
     progress.setAttribute('aria-valuenow', String(currentStep));
-    progress.querySelector('span').style.width = `${(currentStep / 4) * 100}%`;
+    progress.querySelector('span').style.width = `${((currentStep - 1) / 3) * 100}%`;
   }
   const title = $('wizardStepTitle');
   if (title) title.textContent = stepTitles[currentStep];
   const previous = $('wizardPrev');
   const nextButton = $('wizardNext');
   if (previous) previous.disabled = currentStep === 1;
-  if (nextButton) nextButton.textContent = currentStep === 4 ? '🎬 Xuất MP4' : 'Tiếp theo →';
+  // Bước 4 đã có nút “Xuất MP4” lớn trong bảng, không lặp lại ở chân.
+  if (nextButton) nextButton.hidden = currentStep === 4;
+  const root = $('panel');
+  if (root) root.dataset.step = String(currentStep);
+  const shown = panels.get(currentStep);
+  if (focus && shown) shown.scrollTop = 0;
   requestAnimationFrame(() => {
     api.fitPreview?.();
     if (currentStep === 1) api.fitEditor?.();
@@ -401,10 +390,10 @@ function syncSummary() {
     badge.dataset.demoActive = String(!!demoActive);
     badge.textContent = demoActive
       ? 'Đang xem demo minh hoạ · Dữ liệu mẫu tách khỏi dự án của bạn.'
-      : 'Dự án của bạn · Mở demo để xem thử trước khi nhập vị trí.';
+      : state?.center ? 'Video của bạn' : 'Xem demo để hình dung video trước khi nhập vị trí.';
   }
   const demoButton = $('btnDemo');
-  if (demoButton) demoButton.textContent = demoActive ? '↻ Xem lại demo' : '▶ Xem demo';
+  if (demoButton) demoButton.textContent = demoActive ? 'Xem lại demo' : 'Xem demo';
   const parts = [];
   parts.push(state?.center ? 'Đã đặt vị trí' : 'Chưa có vị trí');
   parts.push(state?.plot?.length >= 3 ? `${state.plot.length} góc ranh` : 'Chưa vẽ ranh');
@@ -414,6 +403,18 @@ function syncSummary() {
   summary.textContent = parts.join(' · ');
   const empty = $('previewEmpty');
   if (empty) empty.hidden = !!timeline;
+  const canBuild = !!state?.center && !timeline;
+  const emptyTitle = $('previewEmptyTitle'), emptyText = $('previewEmptyText'), build = $('previewBuild');
+  if (emptyTitle) emptyTitle.textContent = canBuild ? 'Vị trí đã sẵn sàng' : 'Chưa có video để xem';
+  if (emptyText) emptyText.textContent = !canBuild ? 'Nhập vị trí ở bước 1, hoặc bấm “Xem demo” để xem thử.'
+    : state.selected?.length ? 'Bấm “Dựng & xem trước” để xem video của bạn.' : 'Bấm “Quét tiện ích” để tìm trường, chợ, bệnh viện quanh lô đất.';
+  if (build) {
+    build.textContent = canBuild ? 'Dựng & xem trước' : 'Dựng lại';
+    build.disabled = !state?.center;
+    build.classList.toggle('primary', canBuild);
+  }
+  const done = { 1: !!state?.center, 2: !!state?.selected?.length, 3: !!timeline && !demoActive };
+  for (const tab of document.querySelectorAll('.wizard-tab')) tab.classList.toggle('is-done', !!done[tab.dataset.step]);
 }
 
 function formatTime(seconds) {
@@ -429,9 +430,6 @@ export function initStudioUI(options = {}) {
 export function syncStudioUI() {
   if (!ready) return;
   syncSummary();
-  const radius = $('selRadius');
-  const label = $('radiusSummary');
-  if (radius && label) label.textContent = `${Number(radius.value) / 1000} km`;
   const style = $('o_preset')?.value;
   document.querySelectorAll('[data-look]').forEach((button) => {
     const selected = button.dataset.look === style;
@@ -463,6 +461,8 @@ export function syncStudioUI() {
 }
 
 function boot() {
+  const version = $('appVer');
+  if (version?.textContent.startsWith('__APP')) version.textContent = 'chạy thử trên máy';
   moveStepDetails();
   syncStudioUI();
 }

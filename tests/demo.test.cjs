@@ -5,16 +5,17 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const dataURL = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const modules = Promise.all(['geo', 'demo', 'overlay', 'data', 'scenes', 'video-looks'].map(name =>
+const modules = Promise.all(['geo', 'demo', 'overlay', 'categories', 'scenes', 'video-looks', 'icons'].map(name =>
   readFile(path.join(__dirname, '..', 'js', `${name}.js`), 'utf8')
-)).then(async ([geoSource, demoSource, overlaySource, dataSource, scenesSource, looksSource]) => {
+)).then(async ([geoSource, demoSource, overlaySource, dataSource, scenesSource, looksSource, iconsSource]) => {
   const geoURL = dataURL(geoSource);
   const cats = dataSource.match(/export const CATS = \{[\s\S]*?\n\};/);
   assert.ok(cats, 'Dùng danh mục thật mà không nạp tiles/CDN');
-  const scenes = scenesSource.replace("'./geo.js'", JSON.stringify(geoURL))
-    .replace("'./overlay.js'", JSON.stringify(dataURL(overlaySource)))
+  const iconsURL = dataURL(iconsSource);
+  const scenes = scenesSource.replace("'./icons.js'", JSON.stringify(iconsURL)).replace("'./geo.js'", JSON.stringify(geoURL))
+    .replace("'./overlay.js'", JSON.stringify(dataURL(overlaySource.replace("'./icons.js'", JSON.stringify(iconsURL)))))
     .replace("'./video-looks.js'", JSON.stringify(dataURL(looksSource)))
-    .replace("'./data.js'", JSON.stringify(dataURL(cats[0])));
+    .replace("'./categories.js'", JSON.stringify(dataURL(cats[0])));
   return {
     geo: await import(geoURL), demoSource,
     ...await import(dataURL(demoSource.replace("'./geo.js'", JSON.stringify(geoURL)))),

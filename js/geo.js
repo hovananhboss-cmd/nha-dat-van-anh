@@ -128,6 +128,49 @@ export function nearestOnLine(p, coords) {
   return bp;
 }
 
+// ---- Khu có ranh (KCN…): danh sách vòng ngoài, mỗi vòng là các điểm [lng, lat] ----
+export function areaRings(geojson) {
+  const polygons = geojson?.type === 'Polygon' ? [geojson.coordinates] : geojson?.type === 'MultiPolygon' ? geojson.coordinates : [];
+  const rings = polygons.map((p) => p[0].map((q) => q.map((v) => Math.round(v * 1e6) / 1e6))).filter((r) => r.length >= 4 && r.length <= 400);
+  return rings.length ? rings : null;
+}
+
+export function insideArea([x, y], rings) {
+  return rings.some((ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[j];
+      if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    return inside;
+  });
+}
+
+// Khoảng cách tới ranh khu
+export const areaDistance = (p, rings) => Math.min(...rings.map((ring) => pointToLineDist(p, ring)));
+
+// Khoảng cách tới tiện ích: khu rộng tính tới mép khu, không tính tới tâm.
+export function poiDistance(o, poi) {
+  if (!poi.area) return haversine(o, poi.lngLat);
+  return insideArea(o, poi.area) ? 0 : areaDistance(o, poi.area);
+}
+
+// ---- Thời gian đi ----
+// Tốc độ trung bình cửa tới cửa trong đô thị, chỉ dùng khi máy chủ đường đi không trả thời gian.
+export const USUAL_KMH = { motor_scooter: 20, auto: 20, bicycle: 13, pedestrian: 4.8 };
+
+// Số phút hiện trong video: theo thời gian thật của tuyến, hoặc theo tốc độ người dùng tự đặt (speedKmh).
+export function tripMinutes(route, speedKmh = null) {
+  const seconds = !speedKmh && Number.isFinite(route.duration) ? route.duration : route.distance / ((speedKmh || USUAL_KMH.motor_scooter) / 3.6);
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 30 || speedKmh ? minutes : Math.round(minutes / 5) * 5; // đi lâu thì làm tròn 5 phút, tránh tỏ ra chính xác quá mức
+}
+
+// ---- GeoJSON ----
+export const feature = (type, coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
+export const collection = (features = []) => ({ type: 'FeatureCollection', features });
+export const polygonFC = (ring) => collection(ring?.length >= 3 ? [feature('Polygon', [[...ring, ring[0]]])] : []);
+
 // ---- Đọc toạ độ từ link Google Maps / văn bản ----
 function valid(lat, lng) {
   return isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;

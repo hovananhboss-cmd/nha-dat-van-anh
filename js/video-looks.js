@@ -1,57 +1,63 @@
-// Bộ nhận diện đồ họa tự thiết kế; dùng phông hệ thống, không tải tài sản bên ngoài.
-const SANS = '"Be Vietnam Pro", "Segoe UI", Roboto, Arial, sans-serif';
+// Bảy bộ nhận diện đồ hoạ cho video. Cùng một bố cục, khác nhau ở phông chữ, chất liệu khung và màu.
+// Phông tải từ Google Fonts (đủ dấu tiếng Việt), luôn có phông hệ thống dự phòng.
+const BODY = '"Be Vietnam Pro", "Segoe UI", Roboto, Arial, sans-serif';
 
 export const VIDEO_LOOKS = {
   signature: {
-    label: 'Dấu ấn', description: 'Ghim sáng, thẻ bo tròn và chữ đậm quen thuộc.', theme: '#e11d48',
-    bodyFont: SANS, titleFont: SANS, numberFont: SANS, titleWeight: 800, bodyWeight: 700,
-    panel: 'rgba(12,18,32,.86)', ink: '#ffffff', muted: '#cbd5e1', radius: 24, motif: 'glow', layout: 'classic',
+    label: 'Ánh kim', description: 'Kim loại vàng, xanh, đỏ ruby trên kính đêm. Hợp nền vệ tinh.', theme: '#e9b13c',
+    bodyFont: BODY, titleFont: `"Saira Condensed", ${BODY}`, numberFont: `"Saira Condensed", ${BODY}`,
+    titleWeight: 800, bodyWeight: 600, panel: 'rgba(10,15,28,.9)', panelTop: 'rgba(30,40,64,.88)',
+    ink: '#ffffff', muted: '#b9c4d8', radius: 22, motif: 'glow', layout: 'classic', material: 'metal', titleScale: 1.12,
   },
   aurora: {
-    label: 'Cực quang', description: 'Chữ mềm, thẻ kính chia ô và những dải sáng uốn cong.', theme: '#67e8f9',
-    bodyFont: '"Trebuchet MS", "Segoe UI", sans-serif', titleFont: '"Trebuchet MS", "Segoe UI", sans-serif',
-    numberFont: '"Trebuchet MS", sans-serif', titleWeight: 700, bodyWeight: 600,
-    panel: 'rgba(14,30,56,.92)', ink: '#f0fdff', muted: '#b7dce9', secondary: '#c4b5fd', radius: 34,
-    motif: 'ribbon', layout: 'tiles', titleScale: 1.04,
+    label: 'Cực quang', description: 'Kính xanh sâu, chữ tròn hiện đại và dải sáng uốn cong.', theme: '#5fe0d0',
+    bodyFont: `"Lexend", ${BODY}`, titleFont: `"Lexend", ${BODY}`, numberFont: `"Lexend", ${BODY}`,
+    titleWeight: 700, bodyWeight: 500, panel: 'rgba(8,26,44,.9)', panelTop: 'rgba(24,62,84,.86)',
+    ink: '#f0fdff', muted: '#a9d3dd', radius: 34, motif: 'ribbon', layout: 'tiles', material: 'metal', titleScale: 0.92,
   },
   editorial: {
-    label: 'Tạp chí', description: 'Tiêu đề serif, giấy ngà, đường kẻ và bố cục tạp chí.', theme: '#af5738',
-    bodyFont: '"Segoe UI", Arial, sans-serif', titleFont: 'Georgia, "Times New Roman", serif',
-    numberFont: 'Georgia, serif', titleWeight: 500, bodyWeight: 500,
-    panel: 'rgba(255,248,233,.97)', ink: '#28251f', muted: '#736659', secondary: '#e8d8c3', radius: 0,
-    motif: 'rules', layout: 'ledger', titleScale: 1.12,
+    label: 'Tạp chí', description: 'Tiêu đề có chân, nền giấy ngà và đường kẻ mảnh như trang in.', theme: '#af5738',
+    bodyFont: BODY, titleFont: `"Fraunces", Georgia, ${BODY}`, numberFont: `"Fraunces", Georgia, ${BODY}`,
+    titleWeight: 600, bodyWeight: 500, panel: 'rgba(250,244,232,.97)', panelTop: 'rgba(255,251,243,.98)',
+    ink: '#28251f', muted: '#736659', radius: 0, motif: 'rules', layout: 'ledger', material: 'paper', titleScale: 1,
   },
   minimal: {
-    label: 'Tinh giản', description: 'Chữ nhẹ, nhiều khoảng thở, thẻ phẳng và một nét nhấn.', theme: '#475569',
-    bodyFont: 'Arial, "Segoe UI", sans-serif', titleFont: 'Arial, "Segoe UI", sans-serif',
-    numberFont: 'Arial, sans-serif', titleWeight: 500, bodyWeight: 500,
-    panel: 'rgba(255,255,255,.96)', ink: '#152331', muted: '#52616f', secondary: '#cbd5e1', radius: 4,
-    motif: 'line', layout: 'lines', titleScale: 0.94,
+    label: 'Tinh giản', description: 'Thẻ trắng, chữ gọn, một vạch nhấn. Nhẹ và dễ đọc nhất.', theme: '#2f5d8a',
+    bodyFont: BODY, titleFont: BODY, numberFont: BODY,
+    titleWeight: 600, bodyWeight: 500, panel: 'rgba(255,255,255,.95)', panelTop: 'rgba(255,255,255,.98)',
+    ink: '#152331', muted: '#52616f', radius: 10, motif: 'line', layout: 'lines', material: 'paper', titleScale: 0.9,
   },
   garden: {
-    label: 'Nhà vườn', description: 'Chữ thanh lịch, thẻ vòm màu kem và nhánh lá vẽ tay.', theme: '#8bbf86',
-    bodyFont: '"Segoe UI", Arial, sans-serif', titleFont: '"Palatino Linotype", "Book Antiqua", Georgia, serif',
-    numberFont: 'Georgia, serif', titleWeight: 600, bodyWeight: 600,
-    panel: 'rgba(248,246,229,.97)', ink: '#243d2c', muted: '#526d51', secondary: '#d8b777', radius: 40,
-    motif: 'leaf', layout: 'organic', titleScale: 1.06,
+    label: 'Nhà vườn', description: 'Xanh lá trầm trên nền kem, thẻ vòm và nhánh lá vẽ tay.', theme: '#4d8a55',
+    bodyFont: BODY, titleFont: `"Bricolage Grotesque", ${BODY}`, numberFont: `"Bricolage Grotesque", ${BODY}`,
+    titleWeight: 700, bodyWeight: 500, panel: 'rgba(244,243,228,.97)', panelTop: 'rgba(252,251,241,.98)',
+    ink: '#243d2c', muted: '#526d51', radius: 40, motif: 'leaf', layout: 'organic', material: 'paper', titleScale: 1,
   },
   pulse: {
-    label: 'Nhịp phố', description: 'Chữ khối, góc cắt, số lớn và vạch nhịp tương phản mạnh.', theme: '#e7fb57',
-    bodyFont: 'Arial, "Segoe UI", sans-serif', titleFont: 'Impact, "Arial Black", Arial, sans-serif',
-    numberFont: 'Impact, "Arial Black", sans-serif', titleWeight: 900, bodyWeight: 800,
-    panel: 'rgba(23,24,29,.96)', ink: '#ffffff', muted: '#c7cbd2', secondary: '#ff7c66', radius: 0,
-    motif: 'slashes', layout: 'steps', titleScale: 1.1,
+    label: 'Nhịp phố', description: 'Chữ khối cao, góc cắt, vàng chanh trên than chì. Mạnh, trẻ.', theme: '#e7fb57',
+    bodyFont: `"Saira Condensed", ${BODY}`, titleFont: `"Big Shoulders Display", Impact, ${BODY}`, numberFont: `"Big Shoulders Display", Impact, ${BODY}`,
+    titleWeight: 900, bodyWeight: 600, panel: 'rgba(20,21,26,.96)', panelTop: 'rgba(34,35,42,.96)',
+    ink: '#ffffff', muted: '#c7cbd2', radius: 0, motif: 'slashes', layout: 'steps', material: 'flat', titleScale: 1.16,
   },
   blueprint: {
-    label: 'Bản vẽ', description: 'Chữ mono, khung kỹ thuật, lưới và dấu chuẩn kích thước.', theme: '#8bd8ff',
-    bodyFont: 'Consolas, "Courier New", monospace', titleFont: 'Consolas, "Courier New", monospace',
-    numberFont: 'Consolas, "Courier New", monospace', titleWeight: 700, bodyWeight: 500,
-    panel: 'rgba(13,39,65,.95)', ink: '#eaf8ff', muted: '#a8c9dd', secondary: '#f1d599', radius: 0,
-    motif: 'grid', layout: 'spec', titleScale: 0.88,
+    label: 'Bản vẽ', description: 'Chữ kỹ thuật, khung lưới và dấu chuẩn như bản vẽ quy hoạch.', theme: '#8bd8ff',
+    bodyFont: '"JetBrains Mono", Consolas, "Courier New", monospace', titleFont: '"JetBrains Mono", Consolas, "Courier New", monospace',
+    numberFont: '"JetBrains Mono", Consolas, monospace', titleWeight: 700, bodyWeight: 500,
+    panel: 'rgba(10,34,60,.95)', panelTop: 'rgba(16,48,82,.95)', ink: '#eaf8ff', muted: '#a8c9dd', radius: 0,
+    motif: 'grid', layout: 'spec', material: 'flat', titleScale: 0.8,
   },
 };
 
 export function resolveVideoLook(id = 'signature') {
   if (!Object.hasOwn(VIDEO_LOOKS, id)) throw new RangeError(`Phong cách video không hợp lệ: ${id}`);
   return { id, ...VIDEO_LOOKS[id] };
+}
+
+// Các phông cần nạp trước khi vẽ lên canvas (canvas không tự vẽ lại khi phông về muộn)
+export function lookFonts(id) {
+  const look = resolveVideoLook(id), first = (family) => family.split(',')[0].trim();
+  return [...new Set([
+    ...[500, 600, 700].map((weight) => `${weight} 20px ${first(look.bodyFont)}`),
+    ...[600, 700, look.titleWeight].flatMap((weight) => [look.titleFont, look.numberFont].map((family) => `${weight} 20px ${first(family)}`)),
+  ])];
 }

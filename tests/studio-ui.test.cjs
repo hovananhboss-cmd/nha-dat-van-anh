@@ -111,7 +111,7 @@ test('OCR chỉ nhận ảnh cho phép, mặc định tự đọc nhưng giữ k
   assert.match(controlTag('inCorners'), /^<textarea\b/);
   assert.match(controlTag('btnCorners'), /\bdisabled\b/);
   assert.match(html, /Chỉ ảnh bạn mới chọn được tự gửi/);
-  assert.match(html, /Kết quả đọc ảnh chỉ điền vào bảng bên dưới/);
+  assert.match(html, /Kết quả đọc ảnh chỉ điền vào bảng bên trên/);
 });
 
 function wizardHarness(overrides = {}) {
@@ -135,12 +135,8 @@ function wizardHarness(overrides = {}) {
     }, ...extra,
   });
   const nested = element({ id: 'vnBox', matches: (selector) => selector === 'details' });
-  const step = element({
-    matches: (selector) => selector === 'details' || selector === 'details.step',
-    closest() { return null; },
-  });
   const panel = element({
-    querySelectorAll(selector) { return [step, nested].filter((item) => item.matches(selector)); },
+    querySelectorAll(selector) { return [nested].filter((item) => item.matches(selector)); },
   });
   let scrolls = 0, fits = 0;
   const editor = element({ scrollIntoView() { scrolls++; } });
@@ -191,14 +187,13 @@ function wizardHarness(overrides = {}) {
   `, context);
   context.wizard.setPanel(panel);
   context.wizard.setApi({ setEditMode(mode) { assert.equal(mode, 'plot'); }, fitEditor() { fits++; } });
-  return { wizard: context.wizard, elements, videoLooks, nested, step, edit, settings, styleBody, draws,
+  return { wizard: context.wizard, elements, videoLooks, nested, edit, settings, styleBody, draws,
     get scrolls() { return scrolls; }, get fits() { return fits; } };
 }
 
 test('Đổi bước giữ trạng thái mở/đóng mục VN-2000 của người dùng', () => {
   const h = wizardHarness();
   h.wizard.updateStep(1);
-  assert.equal(h.step.open, true);
   assert.equal(h.nested.open, false);
   h.nested.open = true;
   h.wizard.updateStep(3);
